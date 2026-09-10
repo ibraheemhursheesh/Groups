@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, Bell, User } from "lucide-react";
 import { useSession } from "@/app/lib/auth-client";
-import { NotificationsBell } from "@/components/notifications-bell";
+import { useNotifications } from "@/app/lib/use-notifications";
 import { cn } from "@/lib/utils";
 
 const itemClass = (active: boolean) =>
@@ -23,6 +23,7 @@ const itemClass = (active: boolean) =>
 export function BottomNav() {
   const pathname = usePathname();
   const { data: session } = useSession();
+  const { unreadCount } = useNotifications();
   const user = session?.user as
     | { handle?: string; image?: string | null }
     | undefined;
@@ -40,25 +41,18 @@ export function BottomNav() {
         <Home className="size-6" />
       </Link>
 
-      <NotificationsBell
-        side="top"
-        align="center"
-        contentClassName="max-h-[70vh] w-[92vw] max-w-sm overflow-y-auto"
-        renderTrigger={(unreadCount) => (
-          <button
-            type="button"
-            className={cn(itemClass(false), "cursor-pointer")}
-            aria-label="Notifications"
-          >
-            <Bell className="size-6" />
-            {unreadCount > 0 && (
-              <span className="absolute right-[calc(50%-1.25rem)] top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-medium text-white">
-                {unreadCount > 9 ? "9+" : unreadCount}
-              </span>
-            )}
-          </button>
+      <Link
+        href="/notifications"
+        className={itemClass(pathname === "/notifications")}
+        aria-label="Notifications"
+      >
+        <Bell className="size-6" />
+        {unreadCount > 0 && (
+          <span className="absolute right-[calc(50%-1.25rem)] top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-medium text-white">
+            {unreadCount > 9 ? "9+" : unreadCount}
+          </span>
         )}
-      />
+      </Link>
 
       <Link
         href={profileHref}

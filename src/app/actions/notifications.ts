@@ -156,9 +156,10 @@ export async function getNotifications(): Promise<NotificationFeed> {
 }
 
 /**
- * Closes every open group. Beyond clearing the badge this is what ends an
- * aggregation window: likes arriving after this point open a new group rather
- * than reviving one the user has already looked at.
+ * Marks every open group read, which clears the badge. Unlike before, this no
+ * longer ends the group's life: a later like re-opens the same group (see
+ * {@link recordPostLikeNotification}), so the author keeps accumulating likes on
+ * one notification instead of getting a fresh one after each check.
  */
 export async function markNotificationsRead(): Promise<void> {
   const session = await auth.api.getSession({ headers: await headers() });

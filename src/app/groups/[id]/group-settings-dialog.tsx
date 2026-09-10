@@ -33,6 +33,7 @@ interface GroupSettingsDialogProps {
   description: string;
   logo: string | null;
   isPrivate: boolean;
+  autoApprovePosts: boolean;
 }
 
 function SettingsForm({
@@ -41,12 +42,16 @@ function SettingsForm({
   description: initialDesc,
   logo: initialLogo,
   isPrivate: initialIsPrivate,
+  autoApprovePosts: initialAutoApprovePosts,
   onClose,
   isMobile,
 }: GroupSettingsDialogProps & { onClose: () => void; isMobile: boolean }) {
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState(initialDesc || "");
   const [isPrivate, setIsPrivate] = useState(initialIsPrivate);
+  const [autoApprovePosts, setAutoApprovePosts] = useState(
+    initialAutoApprovePosts,
+  );
   const [preview, setPreview] = useState<string | null>(initialLogo);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -83,6 +88,7 @@ function SettingsForm({
     formData.set("name", name);
     formData.set("description", description);
     formData.set("isPrivate", String(isPrivate));
+    formData.set("autoApprovePosts", String(autoApprovePosts));
 
     if (fileRef.current?.files?.[0] && fileRef.current.files[0].size > 0) {
       formData.set("cover", fileRef.current.files[0]);
@@ -171,6 +177,26 @@ function SettingsForm({
           <span
             className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
               isPrivate ? "translate-x-5" : ""
+            }`}
+          />
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between rounded-lg border p-3">
+        <div>
+          <p className="text-sm font-medium">Auto-approve posts</p>
+          <p className="text-xs text-muted-foreground">
+            Members&apos; posts appear immediately, with no approval needed
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setAutoApprovePosts(!autoApprovePosts)}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition ${autoApprovePosts ? "bg-indigo-600" : "bg-muted"}`}
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
+              autoApprovePosts ? "translate-x-5" : ""
             }`}
           />
         </button>

@@ -2,7 +2,7 @@
 
 import { useCallback, useState, useRef } from "react";
 import { ArrowLeft, Heart, MessageCircle, Repeat2, Bookmark, Share, MoreHorizontal } from "lucide-react";
-import { timeAgo } from "@/lib/utils";
+import { timeAgo, containsArabic } from "@/lib/utils";
 import { PostImages } from "../../post-images";
 import { toggleLikePost, votePoll } from "@/app/actions/groups";
 import { createComment } from "@/app/actions/comments";
@@ -254,7 +254,7 @@ export function PostPageClient({
       {post.originalPostId ? (
         <>
           {post.content && (
-            <div className="px-4 pt-1 pb-2 text-[15px] leading-relaxed whitespace-pre-wrap">
+            <div dir="auto" className={`px-4 pt-1 pb-2 text-[15px] leading-relaxed whitespace-pre-wrap${containsArabic(post.content) ? " font-arabic" : ""}`}>
               <MentionContent content={post.content} />
             </div>
           )}
@@ -281,7 +281,7 @@ export function PostPageClient({
                   </span>
                 </div>
                 {post.origContent && (
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap">
+                  <p dir="auto" className={`text-sm leading-relaxed whitespace-pre-wrap${containsArabic(post.origContent) ? " font-arabic" : ""}`}>
                     <MentionContent content={post.origContent} />
                   </p>
                 )}
@@ -300,7 +300,7 @@ export function PostPageClient({
         </>
       ) : (
         post.content && (
-          <div className="px-4 pt-1 pb-3 text-[15px] md:text-base leading-relaxed whitespace-pre-wrap">
+          <div dir="auto" className={`px-4 pt-1 pb-3 text-[15px] md:text-base leading-relaxed whitespace-pre-wrap${containsArabic(post.content) ? " font-arabic" : ""}`}>
             <MentionContent content={post.content} />
           </div>
         )

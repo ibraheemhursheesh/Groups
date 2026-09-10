@@ -14,10 +14,12 @@ type LikeRef = {
 };
 
 /**
- * Folds one like into the recipient's open aggregation group for that post,
- * opening a group if there isn't one. Five people liking a post while the
- * author is away leaves exactly one unread row behind, which is what lets the
- * author come back to "B, C and 3 others" instead of five separate lines.
+ * Folds one like into the recipient's single aggregation group for that post,
+ * creating the group if there isn't one. There is exactly one group per post
+ * for all time: a like re-opens it (marks it unread again and bumps it to the
+ * top) even if the author had already read it, so five likes — whenever they
+ * land — collapse into one "B, C and 3 others" line rather than a fresh
+ * notification each.
  */
 export async function recordPostLikeNotification({
   postId,
@@ -30,8 +32,10 @@ export async function recordPostLikeNotification({
   const now = new Date();
 
   await db.transaction(async (tx) => {
-    // Conflicts only against groups the recipient hasn't read yet — a group
-    // they already read stays closed, and this insert opens a fresh one.
+    // The group is unique per (recipient, type, target), so a like always lands
+    // on the same row. Clearing readAt re-opens a group the author had already
+    // read, which is what makes the notification accumulate across a check
+    // instead of splitting into a second one.
     const [group] = await tx
       .insert(notifications)
       .values({
@@ -48,8 +52,7 @@ export async function recordPostLikeNotification({
           notifications.type,
           notifications.targetId,
         ],
-        targetWhere: isNull(notifications.readAt),
-        set: { updatedAt: now },
+        set: { updatedAt: now, readAt: null },
       })
       .returning({ id: notifications.id });
 

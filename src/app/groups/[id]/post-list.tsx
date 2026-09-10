@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Heart, MessageCircle } from "lucide-react";
-import { timeAgo } from "@/lib/utils";
+import { timeAgo, containsArabic } from "@/lib/utils";
 import { PostImages } from "./post-images";
 import { PostActionMenu } from "./post-action-menu";
 import { EditPostDialog } from "./edit-post-dialog";
@@ -294,7 +294,7 @@ export function PostList({
                     {post.originalPostId ? (
                       <>
                         {post.content && (
-                          <p className="px-4 pt-2 text-sm whitespace-pre-wrap"><MentionContent content={post.content} /></p>
+                          <p dir="auto" className={`px-4 pt-2 text-sm whitespace-pre-wrap${containsArabic(post.content) ? " font-arabic" : ""}`}><MentionContent content={post.content} /></p>
                         )}
                         <div className="mx-4 mb-3 mt-2 rounded-lg border bg-muted/30 p-3">
                           {post.origContent !== null ? (
@@ -312,7 +312,7 @@ export function PostList({
                                 </span>
                               </div>
                               {post.origContent && (
-                                <p className="text-sm whitespace-pre-wrap"><MentionContent content={post.origContent} /></p>
+                                <p dir="auto" className={`text-sm whitespace-pre-wrap${containsArabic(post.origContent) ? " font-arabic" : ""}`}><MentionContent content={post.origContent} /></p>
                               )}
                               {post.origImages && post.origImages.length > 0 && (
                                 <div className="mt-2">
@@ -330,7 +330,7 @@ export function PostList({
                     ) : (
                       <div>
                         {post.content && (
-                          <p className="px-4 pb-4 pt-2 text-sm whitespace-pre-wrap">
+                          <p dir="auto" className={`px-4 pb-4 pt-2 text-sm whitespace-pre-wrap${containsArabic(post.content) ? " font-arabic" : ""}`}>
                             <MentionContent content={displayContent} />
                             {post.content.length > TRUNCATE_LENGTH && (
                               <button

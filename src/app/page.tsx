@@ -4,10 +4,9 @@ import { headers } from "next/headers";
 import { CreateGroupDialog } from "@/components/create-group-dialog";
 import { GuestSignInButton } from "@/components/guest-sign-in-button";
 import { EmailSignInForm } from "@/components/email-sign-in-form";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { listAllGroups } from "@/app/actions/groups";
+import { listHomeGroups } from "@/app/actions/groups";
 import { requireConfirmedHandle } from "@/app/lib/require-handle";
-import Link from "next/link";
+import { HomeGroups } from "@/app/home-groups";
 
 function GoogleMark() {
   return (
@@ -45,9 +44,6 @@ export default async function Home({
   if (!session || addAccount !== undefined) {
     return (
       <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-6 py-12">
-        <div className="absolute right-4 top-4 z-10">
-          <ThemeToggle />
-        </div>
         <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-primary/15 blur-3xl" />
         <div className="absolute -bottom-40 -right-24 h-[28rem] w-[28rem] rounded-full bg-primary/10 blur-3xl" />
 
@@ -111,30 +107,14 @@ export default async function Home({
   return <Dashboard session={session} />;
 }
 
-async function Dashboard({ session }: { session: any }) {
-  const orgResult = await listAllGroups();
-
-  const organizations = orgResult ?? [];
-  const handle = (session.user as { handle?: string }).handle;
+async function Dashboard({ session: _session }: { session: any }) {
+  const { joined, discover } = await listHomeGroups();
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-12">
       <div className="mb-8 flex items-center justify-between flex-wrap">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            Welcome, {session.user.name}
-          </h1>
-          {handle && (
-            <Link
-              href={`/profile/${handle}`}
-              className="text-sm text-muted-foreground transition hover:text-primary hover:underline"
-            >
-              @{handle}
-            </Link>
-          )}
-        </div>
-        <div className="flex items-center gap-3">
-          <ThemeToggle />
+        {/* Kept in the DOM but hidden on every viewport (display: none). */}
+        <div className="hidden items-center gap-3">
           <CreateGroupDialog />
           <form action={signOut}>
             <button className="rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-600">
@@ -144,46 +124,7 @@ async function Dashboard({ session }: { session: any }) {
         </div>
       </div>
 
-      <h2 className="mb-4 text-lg font-semibold">Groups</h2>
-
-      {organizations.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No groups yet. Create one to get started.
-        </p>
-      ) : (
-        <ul className="grid gap-3">
-          {organizations.map((org: any) => {
-            const meta =
-              typeof org.metadata === "string"
-                ? JSON.parse(org.metadata || "{}")
-                : org.metadata || {};
-            return (
-              <li key={org.id}>
-                <Link
-                  href={`/groups/${org.id}`}
-                  className="block overflow-hidden rounded-xl border transition hover:border-primary/30 hover:bg-primary/5"
-                >
-                  {org.logo && (
-                    <img
-                      src={org.logo}
-                      alt={org.name}
-                      className="aspect-video w-full object-cover"
-                    />
-                  )}
-                  <div className="p-4">
-                    <p className="font-medium">{org.name}</p>
-                    {meta?.description && (
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {meta.description}
-                      </p>
-                    )}
-                  </div>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <HomeGroups joined={joined} discover={discover} />
     </div>
   );
 }

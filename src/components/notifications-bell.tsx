@@ -147,7 +147,7 @@ export function NotificationsBell({
   );
 }
 
-function ActorAvatars({
+export function ActorAvatars({
   images,
   total,
 }: {

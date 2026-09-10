@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { timeAgo } from "@/lib/utils";
+import { timeAgo, containsArabic } from "@/lib/utils";
 import { newId } from "@/lib/id";
 import { Button } from "@/components/ui/button";
 import { MentionContent } from "@/components/mention-content";
@@ -152,7 +152,7 @@ export function ProfileFeed({
               </div>
 
               {post.content && (
-                <p className="whitespace-pre-wrap px-4 pb-4 pt-2 text-sm">
+                <p dir="auto" className={`whitespace-pre-wrap px-4 pb-4 pt-2 text-sm${containsArabic(post.content) ? " font-arabic" : ""}`}>
                   <MentionContent content={post.content} />
                 </p>
               )}

@@ -1,13 +1,18 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Inter } from "next/font/google";
+import {
+  Geist,
+  Geist_Mono,
+  Inter,
+  IBM_Plex_Sans_Arabic,
+} from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { ThemeProvider } from "@/components/theme-provider";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { AccountSwitcher } from "@/components/account-switcher";
 import { RealtimeProvider } from "@/components/realtime-provider";
 import { NotificationsBell } from "@/components/notifications-bell";
 import { AppShell } from "@/components/app-shell";
-import Link from "next/link";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from "@vercel/analytics/next";
 
@@ -21,6 +26,15 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+});
+
+// Applied only to post content detected as Arabic (see `.font-arabic` in
+// globals.css). The latin subset is included so mixed Arabic/Latin posts keep
+// consistent Latin glyphs from the same family.
+const ibmPlexArabic = IBM_Plex_Sans_Arabic({
+  variable: "--font-arabic",
+  subsets: ["arabic", "latin"],
+  weight: ["400", "500", "600", "700"],
 });
 
 export const metadata: Metadata = {
@@ -39,14 +53,28 @@ export default function RootLayout({
       className={cn("font-sans", inter.variable)}
       suppressHydrationWarning
     >
-      <head></head>
+      <head>
+        {/* Runs synchronously during HTML parsing, before first paint, so a
+            dark-theme user never sees a flash of the light default. Mirrors the
+            resolution in theme-toggle.tsx: explicit stored choice wins, else
+            fall back to the OS preference. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem("theme");if(t==="dark"||(!t&&window.matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("dark")}catch(e){}})()`,
+          }}
+        />
+      </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
+        className={`${geistSans.variable} ${geistMono.variable} ${ibmPlexArabic.variable} antialiased`}
       >
         {/* Mounted here so the one SSE connection is opened once and survives
             every client-side navigation, rather than reconnecting per route. */}
         <RealtimeProvider>
-          <Link href="/">Home</Link>
+          {/* Sticky theme toggle, pinned to the top of the viewport on every
+              page and out of the document flow. */}
+          <div className="fixed left-4 top-4 z-50">
+            <ThemeToggle />
+          </div>
           <ThemeProvider>
             <AppShell>{children}</AppShell>
           </ThemeProvider>

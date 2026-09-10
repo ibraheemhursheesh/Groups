@@ -67,6 +67,7 @@ type PendingRequest = {
 export function PostsWrapper({
   groupId,
   isAdmin,
+  autoApprovePosts = false,
   currentUserId,
   currentUserName,
   currentUserHandle,
@@ -80,6 +81,8 @@ export function PostsWrapper({
 }: {
   groupId: string;
   isAdmin: boolean;
+  /** When true, a member's post is approved on submit rather than queued. */
+  autoApprovePosts?: boolean;
   currentUserId: string;
   currentUserName: string | null;
   currentUserHandle: string | null;
@@ -91,6 +94,9 @@ export function PostsWrapper({
   initialMyPendingPosts: MyPendingPost[];
   initialPendingRequests: PendingRequest[];
 }) {
+  // Whether *this* member's new post lands in the feed immediately. Admins
+  // always bypass the queue; everyone else does too when the group opts in.
+  const postsApproved = isAdmin || autoApprovePosts;
   const [approvedPosts, setApprovedPosts] = useState(initialApprovedPosts);
   const [pendingPosts, setPendingPosts] = useState(initialPendingPosts);
   const [myPendingPosts, setMyPendingPosts] = useState(initialMyPendingPosts);
@@ -138,7 +144,7 @@ export function PostsWrapper({
         )
       : null;
 
-    if (isAdmin) {
+    if (postsApproved) {
       setApprovedPosts((prev) => [
         {
           id: optimisticId,
@@ -264,7 +270,7 @@ export function PostsWrapper({
     const origUserImage = formData.get("origUserImage") as string;
     const origCreatedAtStr = formData.get("origCreatedAt") as string;
 
-    if (isAdmin) {
+    if (postsApproved) {
       setApprovedPosts((prev) => [
         {
           id: `optimistic-${crypto

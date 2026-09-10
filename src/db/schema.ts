@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { integer, pgTable, varchar } from "drizzle-orm/pg-core";
 import * as t from "drizzle-orm/pg-core";
 
@@ -266,9 +265,10 @@ export const verification = pgTable("verification", {
 
 // A notification is an *aggregation group*, not a single event. All the likes
 // on one post collapse into one row, and the people who did the liking hang off
-// it in `notificationActors`. The group stays open while unread; reading it
-// closes it, so likes that arrive afterwards start a fresh group instead of
-// silently reviving one the user already dismissed.
+// it in `notificationActors`. Reading it only clears the badge; a later like
+// re-opens the same group (marks it unread again and adds the actor), so the
+// author sees one growing "A and B liked your post" line rather than a fresh
+// notification per like — the Facebook behaviour.
 export const notifications = pgTable(
   "notifications",
   {
@@ -292,13 +292,13 @@ export const notifications = pgTable(
     readAt: t.timestamp("read_at", { precision: 6, withTimezone: true }),
   },
   (table) => [
-    // The partial unique index is what makes aggregation race-safe: concurrent
-    // likes on the same post contend on one open row and merge, rather than
-    // each creating its own notification.
+    // One group per (recipient, type, target) for all time — read or unread.
+    // This is what makes aggregation race-safe (concurrent likes contend on the
+    // single row and merge) and what lets a like after the group was read
+    // re-open that same row instead of spawning a second notification.
     t
-      .uniqueIndex("notifications_open_group_unique")
-      .on(table.recipientId, table.type, table.targetId)
-      .where(sql`${table.readAt} is null`),
+      .uniqueIndex("notifications_group_unique")
+      .on(table.recipientId, table.type, table.targetId),
     t
       .index("notifications_recipient_updated_idx")
       .on(table.recipientId, table.updatedAt.desc()),

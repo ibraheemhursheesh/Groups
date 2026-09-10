@@ -41,8 +41,8 @@ export async function updateProfile(formData: FormData): Promise<UpdateProfileRe
   let imageUrl: string | undefined;
 
   if (photoFile && photoFile.size > 0) {
-    if (photoFile.size > 4 * 1024 * 1024) {
-      return { ok: false, error: "Photo must be under 4 MB." };
+    if (photoFile.size > 15 * 1024 * 1024) {
+      return { ok: false, error: "Photo must be under 15 MB." };
     }
     if (!photoFile.type.startsWith("image/")) {
       return { ok: false, error: "File must be an image." };

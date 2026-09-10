@@ -47,6 +47,7 @@ export default async function GroupPage({
     ? JSON.parse(org.metadata || "{}")
     : (org.metadata || {});
   const isPublic = !metadata?.isPrivate;
+  const autoApprovePosts = !!metadata?.autoApprovePosts;
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-12">
@@ -96,6 +97,7 @@ export default async function GroupPage({
                 description={metadata?.description || ""}
                 logo={org.logo ?? null}
                 isPrivate={!!metadata?.isPrivate}
+                autoApprovePosts={autoApprovePosts}
               />
             )}
           </div>
@@ -137,6 +139,7 @@ export default async function GroupPage({
           <PostsWrapper
             groupId={id}
             isAdmin={currentMember.role === "admin"}
+            autoApprovePosts={autoApprovePosts}
             currentUserId={currentMember.userId}
             currentUserName={(currentMember as any).user?.name || null}
             currentUserHandle={currentUserHandle}

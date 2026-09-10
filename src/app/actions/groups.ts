@@ -84,7 +84,22 @@ export const createGroup = async (formData: FormData) => {
   redirect(`/groups/${result.id}`);
 };
 
-export const listAllGroups = async () => {
+export type HomeGroup = {
+  id: string;
+  name: string;
+  logo: string | null;
+};
+
+/**
+ * Splits every group into the two home-page tabs: the ones the user is already
+ * in, and the ones they could join. "Discover" deliberately includes private
+ * groups too — a private group can be joined by request, so hiding it from here
+ * left no way to ever find it.
+ */
+export const listHomeGroups = async (): Promise<{
+  joined: HomeGroup[];
+  discover: HomeGroup[];
+}> => {
   const session = await auth.api.getSession({
     headers: await headers(),
   });
@@ -94,7 +109,11 @@ export const listAllGroups = async () => {
   }
 
   const allOrgs = await db
-    .select()
+    .select({
+      id: organization.id,
+      name: organization.name,
+      logo: organization.logo,
+    })
     .from(organization)
     .orderBy(desc(organization.createdAt));
 
@@ -105,11 +124,13 @@ export const listAllGroups = async () => {
 
   const memberOrgIds = new Set(memberships.map((m) => m.organizationId));
 
-  return allOrgs.filter((org) => {
-    const meta = parseMetadata(org.metadata);
-    if (meta?.isPrivate && !memberOrgIds.has(org.id)) return false;
-    return true;
-  });
+  const joined: HomeGroup[] = [];
+  const discover: HomeGroup[] = [];
+  for (const org of allOrgs) {
+    (memberOrgIds.has(org.id) ? joined : discover).push(org);
+  }
+
+  return { joined, discover };
 };
 
 export const getApprovedPosts = async (
@@ -632,6 +653,15 @@ export const createPost = async (formData: FormData) => {
 
   const isAdmin = currentMember.role === "admin";
 
+  // Admins always post directly; other members do too when the group is set to
+  // auto-approve posts, otherwise the post waits in the pending queue.
+  const [orgRow] = await db
+    .select({ metadata: organization.metadata })
+    .from(organization)
+    .where(eq(organization.id, groupId));
+  const autoApprove = !!parseMetadata(orgRow?.metadata)?.autoApprovePosts;
+  const approved = isAdmin || autoApprove;
+
   const postId = crypto
     .getRandomValues(new Uint8Array(16))
     .reduce(
@@ -678,9 +708,9 @@ export const createPost = async (formData: FormData) => {
     images: imageUrls.length > 0 ? JSON.stringify(imageUrls) : null,
     linkPreview,
     poll: poll ? JSON.stringify(poll) : null,
-    status: isAdmin ? "approved" : "pending",
+    status: approved ? "approved" : "pending",
     createdAt: new Date(),
-    approvedAt: isAdmin ? new Date() : null,
+    approvedAt: approved ? new Date() : null,
   });
 
   // The poll comes back with the ids the server minted, so the optimistic post
@@ -976,6 +1006,7 @@ export const updateGroupSettings = async (formData: FormData) => {
   const name = formData.get("name") as string;
   const description = formData.get("description") as string;
   const isPrivate = formData.get("isPrivate") === "true";
+  const autoApprovePosts = formData.get("autoApprovePosts") === "true";
   const coverFile = formData.get("cover") as File | null;
 
   const [org] = await db
@@ -1049,6 +1080,7 @@ export const updateGroupSettings = async (formData: FormData) => {
     ...currentMeta,
     description: description?.trim() || currentMeta.description || "",
     isPrivate: isPrivate,
+    autoApprovePosts: autoApprovePosts,
   };
   updates.metadata = JSON.stringify(newMeta);
 
@@ -1181,6 +1213,16 @@ export const sharePost = async (formData: FormData) => {
   }
 
   const isAdmin = currentMember.role === "admin";
+
+  // Mirror createPost: auto-approve for admins, and for members too when the
+  // group opts into it.
+  const [orgRow] = await db
+    .select({ metadata: organization.metadata })
+    .from(organization)
+    .where(eq(organization.id, groupId));
+  const autoApprove = !!parseMetadata(orgRow?.metadata)?.autoApprovePosts;
+  const approved = isAdmin || autoApprove;
+
   const postId = crypto
     .getRandomValues(new Uint8Array(16))
     .reduce(
@@ -1217,9 +1259,9 @@ export const sharePost = async (formData: FormData) => {
     userId: session.user.id,
     content: content.trim() || original.content,
     images: imageUrls.length > 0 ? JSON.stringify(imageUrls) : null,
-    status: isAdmin ? "approved" : "pending",
+    status: approved ? "approved" : "pending",
     createdAt: new Date(),
-    approvedAt: isAdmin ? new Date() : null,
+    approvedAt: approved ? new Date() : null,
     originalPostId: original.originalPostId || original.id,
   });
 

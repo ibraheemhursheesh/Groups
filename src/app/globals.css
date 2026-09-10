@@ -128,3 +128,9 @@
     @apply font-sans;
   }
 }
+
+/* Applied to post content detected as Arabic. Falls back to the default sans
+   stack for any Latin glyphs the Arabic face doesn't cover. */
+.font-arabic {
+  font-family: var(--font-arabic), var(--font-sans), system-ui, sans-serif;
+}
