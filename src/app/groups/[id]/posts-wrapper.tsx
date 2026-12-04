@@ -6,6 +6,7 @@ import { PendingPostsSection } from "./pending-posts-section";
 import { PendingRequestsSection } from "./pending-requests-section";
 import { PostList } from "./post-list";
 import { PostImages } from "./post-images";
+import { PostVideo } from "./post-video";
 import { PollBlock } from "./poll-block";
 import {
   Tabs,
@@ -24,6 +25,7 @@ import {
   sharePost,
 } from "@/app/actions/groups";
 import { parseLinkPreview, type LinkPreview } from "@/lib/links";
+import { parseVideos, type PostVideo as PostVideoData } from "@/lib/media";
 import { buildPollResults, type PollResults } from "@/lib/poll";
 
 type Post = {
@@ -34,6 +36,7 @@ type Post = {
   userImage: string | null;
   content: string;
   images: string[];
+  videos: PostVideoData[];
   linkPreview: LinkPreview | null;
   poll: PollResults | null;
   likeCount: number;
@@ -41,6 +44,7 @@ type Post = {
   originalPostId: string | null;
   origContent: string | null;
   origImages: string[] | null;
+  origVideos: PostVideoData[] | null;
   origUserName: string | null;
   origUserImage: string | null;
   origCreatedAt: Date | null;
@@ -51,6 +55,7 @@ type MyPendingPost = {
   id: string;
   content: string;
   images: string[];
+  videos: PostVideoData[];
   poll: PollResults | null;
   createdAt: Date;
 };
@@ -117,6 +122,9 @@ export function PostsWrapper({
     const optimisticImageUrls = imageFiles
       .filter((f) => f.size > 0)
       .map((f) => URL.createObjectURL(f));
+    // The composer already uploaded the video and put its final URL here, so the
+    // optimistic post shows the real player straight away.
+    const optimisticVideos = parseVideos(formData.get("videos") as string | null);
     const optimisticId = `optimistic-${crypto
       .getRandomValues(new Uint8Array(16))
       .reduce(
@@ -154,6 +162,7 @@ export function PostsWrapper({
           userImage: currentUserImage,
           content: (formData.get("content") as string)?.trim() || "",
           images: optimisticImageUrls,
+          videos: optimisticVideos,
           linkPreview: optimisticPreview,
           poll: optimisticPoll,
           likeCount: 0,
@@ -161,6 +170,7 @@ export function PostsWrapper({
           originalPostId: null,
           origContent: null,
           origImages: null,
+          origVideos: null,
           origUserName: null,
           origUserImage: null,
           origCreatedAt: null,
@@ -174,6 +184,7 @@ export function PostsWrapper({
           id: optimisticId,
           content: (formData.get("content") as string)?.trim() || "",
           images: optimisticImageUrls,
+          videos: optimisticVideos,
           poll: optimisticPoll,
           createdAt: new Date(),
         },
@@ -288,6 +299,7 @@ export function PostsWrapper({
           userImage: currentUserImage,
           content,
           images: [],
+          videos: [],
           // A share's card slot is taken by the post it quotes.
           linkPreview: null,
           // Sharing a poll quotes the question; the choices stay answerable on
@@ -298,6 +310,7 @@ export function PostsWrapper({
           originalPostId,
           origContent: origContent ?? null,
           origImages: origImages.length > 0 ? origImages : null,
+          origVideos: null,
           origUserName: origUserName ?? null,
           origUserImage: origUserImage ?? null,
           origCreatedAt: origCreatedAtStr ? new Date(origCreatedAtStr) : null,
@@ -319,6 +332,7 @@ export function PostsWrapper({
             )}`,
           content,
           images: [],
+          videos: [],
           poll: null,
           createdAt: new Date(),
         },
@@ -452,7 +466,13 @@ export function PostsWrapper({
                 {myPendingPosts.map((post) => (
                   <div key={post.id} className="rounded-lg bg-muted/50 p-4">
                     <p className="text-sm">{post.content}</p>
-                    <PostImages images={post.images} />
+                    {post.videos.length > 0 ? (
+                      <div className="mt-2">
+                        <PostVideo video={post.videos[0]} />
+                      </div>
+                    ) : (
+                      <PostImages images={post.images} />
+                    )}
                     {/* Nobody can answer a poll that is still awaiting
                         approval, so the author sees the choices, not a ballot. */}
                     {post.poll && (

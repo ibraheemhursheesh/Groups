@@ -178,22 +178,19 @@ function CommentWithReplies({
 
   return (
     <div className="flex gap-2.5">
-      <div className="flex flex-col items-center">
-        {comment.userImage ? (
-          <img
-            src={comment.userImage}
-            alt={comment.userName || ""}
-            className={`${AVATAR_SIZE} shrink-0 rounded-full object-cover`}
-          />
-        ) : (
-          <div
-            className={`flex ${AVATAR_SIZE} shrink-0 items-center justify-center rounded-full bg-muted text-xs text-muted-foreground`}
-          >
-            {(comment.userName || comment.userId).charAt(0).toUpperCase()}
-          </div>
-        )}
-        {repliesVisible && <div className="mt-1 w-0.75 flex-1 bg-border" />}
-      </div>
+      {comment.userImage ? (
+        <img
+          src={comment.userImage}
+          alt={comment.userName || ""}
+          className={`${AVATAR_SIZE} shrink-0 rounded-full object-cover`}
+        />
+      ) : (
+        <div
+          className={`flex ${AVATAR_SIZE} shrink-0 items-center justify-center rounded-full bg-muted text-xs text-muted-foreground`}
+        >
+          {(comment.userName || comment.userId).charAt(0).toUpperCase()}
+        </div>
+      )}
 
       <div className="min-w-0 flex-1">
         <div className="rounded-2xl bg-muted/50 px-3 py-2">
@@ -253,28 +250,16 @@ function CommentWithReplies({
                 : `Show ${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"}`}
           </button>
         )}
-
         {repliesVisible && (
-          <div className="mt-2">
-            {mergedReplies.map((reply, i) => {
-              const isLast = i === mergedReplies.length - 1;
-              return (
-                <div key={reply.id} className="relative pb-3 last:pb-0">
-                  <div className="absolute -left-[31px] top-0 h-5 w-[30px] rounded-bl-xl border-b-3 border-l-3 border-border" />
-                  {!isLast && (
-                    <div className="absolute -left-[31px] top-5 bottom-0 w-0.75 bg-border" />
-                  )}
-                  {isLast && (
-                    <div className="absolute -left-[32px] top-5 bottom-0 z-10 w-2 bg-background" />
-                  )}
-                  <CommentItem
-                    comment={reply}
-                    currentUserId={currentUserId}
-                    onReply={onReply}
-                  />
-                </div>
-              );
-            })}
+          <div className="mt-2 space-y-3">
+            {mergedReplies.map((reply) => (
+              <CommentItem
+                key={reply.id}
+                comment={reply}
+                currentUserId={currentUserId}
+                onReply={onReply}
+              />
+            ))}
           </div>
         )}
       </div>

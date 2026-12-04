@@ -4,6 +4,8 @@ import { useCallback, useState, useRef } from "react";
 import { ArrowLeft, Heart, MessageCircle, Repeat2, Bookmark, Share, MoreHorizontal } from "lucide-react";
 import { timeAgo, containsArabic } from "@/lib/utils";
 import { PostImages } from "../../post-images";
+import { PostVideo } from "../../post-video";
+import type { PostVideo as PostVideoData } from "@/lib/media";
 import { toggleLikePost, votePoll } from "@/app/actions/groups";
 import { createComment } from "@/app/actions/comments";
 import { CommentList } from "./comment-list";
@@ -43,6 +45,7 @@ type Post = {
   userImage: string | null;
   content: string;
   images: string[];
+  videos: PostVideoData[];
   linkPreview: LinkPreview | null;
   poll: PollResults | null;
   createdAt: Date;
@@ -51,6 +54,7 @@ type Post = {
   originalPostId: string | null;
   origContent: string | null;
   origImages: string[] | null;
+  origVideos: PostVideoData[] | null;
   origUserName: string | null;
   origUserImage: string | null;
   origCreatedAt: Date | null;
@@ -285,11 +289,15 @@ export function PostPageClient({
                     <MentionContent content={post.origContent} />
                   </p>
                 )}
-                {post.origImages && post.origImages.length > 0 && (
+                {post.origVideos && post.origVideos.length > 0 ? (
+                  <div className="mt-2">
+                    <PostVideo video={post.origVideos[0]} />
+                  </div>
+                ) : post.origImages && post.origImages.length > 0 ? (
                   <div className="mt-2">
                     <PostImages images={post.origImages} />
                   </div>
-                )}
+                ) : null}
               </>
             ) : (
               <p className="text-sm italic text-muted-foreground">
@@ -306,7 +314,13 @@ export function PostPageClient({
         )
       )}
 
-      <PostImages images={post.images} />
+      {post.videos.length > 0 ? (
+        <div className="px-4 pb-1">
+          <PostVideo video={post.videos[0]} />
+        </div>
+      ) : (
+        <PostImages images={post.images} />
+      )}
 
       {poll && (
         <PollBlock poll={poll} onVote={handleVote} className="px-4 pb-3 pt-1" />

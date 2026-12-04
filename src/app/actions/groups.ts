@@ -16,6 +16,7 @@ import { groupTopic } from "@/lib/realtime";
 import { newId } from "@/lib/id";
 import { resolvePostLinkPreview } from "@/app/lib/link-preview";
 import { parseLinkPreview } from "@/lib/links";
+import { parseVideos, type PostVideo } from "@/lib/media";
 import { loadPollCounts, loadPollResults } from "@/app/lib/polls";
 import {
   buildPoll,
@@ -161,6 +162,7 @@ export const getApprovedPosts = async (
       userImage: user.image,
       content: posts.content,
       images: posts.images,
+      videos: posts.videos,
       linkPreview: posts.linkPreview,
       poll: posts.poll,
       createdAt: posts.createdAt,
@@ -187,6 +189,7 @@ export const getApprovedPosts = async (
             id: posts.id,
             content: posts.content,
             images: posts.images,
+            videos: posts.videos,
             createdAt: posts.createdAt,
             userName: user.name,
             userImage: user.image,
@@ -234,6 +237,7 @@ export const getApprovedPosts = async (
     return {
       ...p,
       images: parseImages(p.images),
+      videos: parseVideos(p.videos),
       linkPreview: parseLinkPreview(p.linkPreview),
       // Already counted, already percentaged — the feed renders a poll without
       // knowing anything about how votes are stored.
@@ -245,6 +249,11 @@ export const getApprovedPosts = async (
         ? parseImages(orig.images)
         : p.origImages
           ? parseImages(p.origImages)
+          : null,
+      origVideos: orig
+        ? parseVideos(orig.videos)
+        : p.origVideos
+          ? parseVideos(p.origVideos)
           : null,
       origUserName: orig?.userName ?? p.origUserName ?? null,
       origUserImage: orig?.userImage ?? p.origUserImage ?? null,
@@ -263,6 +272,37 @@ const parseImages = (images: unknown): string[] => {
   if (Array.isArray(images)) return images;
   try {
     return JSON.parse(images as string);
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Validate the client-supplied `videos` payload for createPost. Each entry's
+ * `src` must live under this group's own video folder in Storage, so a caller
+ * can't attach a URL it was never granted an upload token for.
+ */
+const parsePostVideos = (raw: unknown, groupId: string): PostVideo[] => {
+  if (typeof raw !== "string" || !raw) return [];
+  const base = supabase.storage
+    .from(STORAGE_BUCKET)
+    .getPublicUrl(`${groupId}/posts/videos/`).data.publicUrl;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (v): v is PostVideo =>
+          v && typeof v.src === "string" && v.src.startsWith(base),
+      )
+      .map((v) => ({
+        id: typeof v.id === "string" ? v.id : newId(),
+        status: v.status === "ready" ? "ready" : "processing",
+        src: v.src,
+        type: typeof v.type === "string" ? v.type : "video/mp4",
+        ...(typeof v.poster === "string" ? { poster: v.poster } : {}),
+        ...(typeof v.hls === "string" ? { hls: v.hls } : {}),
+      }));
   } catch {
     return [];
   }
@@ -359,6 +399,7 @@ export const getGroupPageData = async (groupId: string) => {
             userImage: user.image,
             content: posts.content,
             images: posts.images,
+            videos: posts.videos,
             linkPreview: posts.linkPreview,
             poll: posts.poll,
             createdAt: posts.createdAt,
@@ -380,6 +421,7 @@ export const getGroupPageData = async (groupId: string) => {
           id: posts.id,
           content: posts.content,
           images: posts.images,
+          videos: posts.videos,
           poll: posts.poll,
           createdAt: posts.createdAt,
         })
@@ -414,6 +456,7 @@ export const getGroupPageData = async (groupId: string) => {
     pendingPosts: (pendingPosts as any[]).map((p) => ({
       ...p,
       images: parseImages(p.images),
+      videos: parseVideos(p.videos),
       linkPreview: parseLinkPreview(p.linkPreview),
       poll: unvotedPollResults(p.poll),
     })),
@@ -422,6 +465,7 @@ export const getGroupPageData = async (groupId: string) => {
     myPendingPosts: (myPendingPosts as any[]).map((p) => ({
       ...p,
       images: parseImages(p.images),
+      videos: parseVideos(p.videos),
       poll: unvotedPollResults(p.poll),
     })),
     members: allMembers,
@@ -612,6 +656,54 @@ export const deleteGroup = async (groupId: string) => {
   redirect("/");
 };
 
+/**
+ * Mint a one-shot signed URL the browser uploads a video straight to, keeping
+ * the file out of the server-action body limit. The path is fixed server-side
+ * under the group's own folder, and only members can ask for one.
+ */
+export const createVideoUploadUrl = async (groupId: string, ext: string) => {
+  const session = await auth.api.getSession({
+    headers: await headers(),
+  });
+  if (!session) {
+    throw new Error("Not authenticated");
+  }
+
+  const memberResult = await auth.api.getFullOrganization({
+    headers: await headers(),
+    query: { organizationId: groupId },
+  });
+  const isMember = memberResult?.members.some(
+    (m) => m.userId === session.user.id,
+  );
+  if (!isMember) {
+    throw new Error("Not a member");
+  }
+
+  const safeExt = /^[a-z0-9]{1,5}$/i.test(ext) ? ext.toLowerCase() : "mp4";
+  const videoId = newId();
+  const path = `${groupId}/posts/videos/${videoId}/original.${safeExt}`;
+
+  const { data, error } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .createSignedUploadUrl(path);
+  if (error || !data) {
+    throw new Error("Could not create an upload URL");
+  }
+
+  const { data: pub } = supabase.storage
+    .from(STORAGE_BUCKET)
+    .getPublicUrl(path);
+
+  return {
+    videoId,
+    bucket: STORAGE_BUCKET,
+    path,
+    token: data.token,
+    publicUrl: pub.publicUrl,
+  };
+};
+
 export const createPost = async (formData: FormData) => {
   const session = await auth.api.getSession({
     headers: await headers(),
@@ -626,6 +718,17 @@ export const createPost = async (formData: FormData) => {
   const imageFiles = formData.getAll("images") as File[];
   const hasImages = imageFiles.some((f) => f.size > 0);
 
+  // Videos are uploaded straight to Storage from the browser (they exceed the
+  // server-action body limit), so the client hands us the finished URLs rather
+  // than the files. Accept only URLs under this group's own video folder, so a
+  // client can't point a post at arbitrary storage.
+  const videos = parsePostVideos(formData.get("videos"), groupId);
+  const hasVideos = videos.length > 0;
+
+  if (hasImages && hasVideos) {
+    throw new Error("A post can't mix images and videos");
+  }
+
   // Option ids are minted server-side here, so a vote can only ever name an
   // option this server wrote. Throws on a malformed or too-short poll.
   const poll = buildPoll(formData.get("poll"), newId);
@@ -634,8 +737,8 @@ export const createPost = async (formData: FormData) => {
     throw new Error("A poll needs a question");
   }
 
-  if (!content.trim() && !hasImages) {
-    throw new Error("Post content or an image is required");
+  if (!content.trim() && !hasImages && !hasVideos) {
+    throw new Error("Post content, an image, or a video is required");
   }
 
   const memberResult = await auth.api.getFullOrganization({
@@ -706,6 +809,7 @@ export const createPost = async (formData: FormData) => {
     userId: session.user.id,
     content: content.trim(),
     images: imageUrls.length > 0 ? JSON.stringify(imageUrls) : null,
+    videos: hasVideos ? JSON.stringify(videos) : null,
     linkPreview,
     poll: poll ? JSON.stringify(poll) : null,
     status: approved ? "approved" : "pending",

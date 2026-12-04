@@ -10,6 +10,10 @@ export const posts = pgTable("posts", {
     .references(() => user.id, { onDelete: "cascade" }),
   content: t.text("content").notNull(),
   images: t.text("images"),
+  // Video attachments as JSON: an array of objects carrying the upload's public
+  // URL, transcode status, and (once transcoded) the HLS playlist. A post holds
+  // either images or videos, never both. See `parseVideos` in lib/media.
+  videos: t.text("videos"),
   // The Open Graph card for the first link in the post, as JSON. Snapshotted
   // at write time so a feed never has to fetch anything to render.
   linkPreview: t.text("link_preview"),

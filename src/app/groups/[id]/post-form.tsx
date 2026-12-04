@@ -9,7 +9,9 @@ import {
 } from "@/components/ui/popover";
 import { useRef, useState, useEffect, useCallback } from "react";
 import { BarChart2Icon, ImageIcon, LoaderCircleIcon } from "lucide-react";
-import { searchGroupMembers } from "@/app/actions/groups";
+import { searchGroupMembers, createVideoUploadUrl } from "@/app/actions/groups";
+import { supabaseBrowser } from "@/app/lib/supabase-browser";
+import type { PostVideo } from "@/lib/media";
 import imageCompression from "browser-image-compression";
 import {
   LinkPreviewCard,
@@ -121,6 +123,11 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
   const compressedFilesRef = useRef<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [compressing, setCompressing] = useState(false);
+  // A post carries either images or a video, never both. Kept as a single file
+  // for now; videos upload straight to Storage on submit, not through the form.
+  const videoFileRef = useRef<File | null>(null);
+  const [videoPreview, setVideoPreview] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [content, setContent] = useState("");
   // null means "not a poll". Poll mode starts with the two empty choices a
   // poll needs at minimum.
@@ -137,7 +144,9 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
     objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     objectUrlsRef.current = [];
     compressedFilesRef.current = [];
+    videoFileRef.current = null;
     setPreviews([]);
+    setVideoPreview(null);
     if (fileRef.current) fileRef.current.value = "";
   }, []);
 
@@ -149,16 +158,49 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    const newCount = previews.length + files.length;
-    if (newCount > MAX_IMAGES) return;
+    if (fileRef.current) fileRef.current.value = "";
+    if (files.length === 0) return;
 
-    const newUrls = files.map((f) => URL.createObjectURL(f));
+    const videoPicked = files.find((f) => f.type.startsWith("video/"));
+    const imagesPicked = files.filter((f) => f.type.startsWith("image/"));
+
+    // One media type per post — refuse anything that would mix them.
+    if (videoPicked && imagesPicked.length > 0) {
+      setError("Add either images or a video, not both.");
+      return;
+    }
+    if (videoPicked && previews.length > 0) {
+      setError("This post already has images. Remove them to add a video.");
+      return;
+    }
+    if (imagesPicked.length > 0 && videoFileRef.current) {
+      setError("This post already has a video. Remove it to add images.");
+      return;
+    }
+
+    setError(null);
+
+    if (videoPicked) {
+      if (videoFileRef.current) {
+        setError("Only one video per post.");
+        return;
+      }
+      const url = URL.createObjectURL(videoPicked);
+      objectUrlsRef.current.push(url);
+      videoFileRef.current = videoPicked;
+      setVideoPreview(url);
+      return;
+    }
+
+    if (previews.length + imagesPicked.length > MAX_IMAGES) return;
+
+    const newUrls = imagesPicked.map((f) => URL.createObjectURL(f));
     objectUrlsRef.current = [...objectUrlsRef.current, ...newUrls];
     setPreviews((prev) => [...prev, ...newUrls]);
 
     setCompressing(true);
     const compressed = await Promise.all(
-      files.map((f) => imageCompression(f, COMPRESSION_OPTIONS)),
+      imagesPicked.map((f) => imageCompression(f, COMPRESSION_OPTIONS)),
     );
     compressedFilesRef.current = [...compressedFilesRef.current, ...compressed];
     setCompressing(false);
@@ -169,6 +211,12 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
     objectUrlsRef.current = objectUrlsRef.current.filter((_, i) => i !== index);
     compressedFilesRef.current = compressedFilesRef.current.filter((_, i) => i !== index);
     setPreviews((prev) => prev.filter((_, i) => i !== index));
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const removeVideo = () => {
+    videoFileRef.current = null;
+    setVideoPreview(null);
     if (fileRef.current) fileRef.current.value = "";
   };
 
@@ -242,7 +290,7 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
     }
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     // Blank rows are the composer's business, not the server's — a poll is
     // submitted as the choices someone actually typed.
     const choices = pollOptions?.map((o) => o.trim()).filter(Boolean) ?? null;
@@ -260,7 +308,11 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
         setError("Choices must be different");
         return;
       }
-    } else if (!content.trim() && compressedFilesRef.current.length === 0) {
+    } else if (
+      !content.trim() &&
+      compressedFilesRef.current.length === 0 &&
+      !videoFileRef.current
+    ) {
       return;
     }
 
@@ -268,9 +320,42 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
     const formData = new FormData();
     formData.set("groupId", groupId);
     formData.set("content", content);
-    for (const file of compressedFilesRef.current) {
-      formData.append("images", file);
+
+    const videoFile = videoFileRef.current;
+    if (videoFile) {
+      // Videos are too big for the server-action body limit, so push the file
+      // straight to Storage via a signed URL and hand the post only the URL.
+      setUploading(true);
+      try {
+        const ext = videoFile.name.split(".").pop() || "mp4";
+        const target = await createVideoUploadUrl(groupId, ext);
+        const { error: upErr } = await supabaseBrowser.storage
+          .from(target.bucket)
+          .uploadToSignedUrl(target.path, target.token, videoFile, {
+            contentType: videoFile.type,
+          });
+        if (upErr) throw upErr;
+        const videos: PostVideo[] = [
+          {
+            id: target.videoId,
+            status: "ready",
+            src: target.publicUrl,
+            type: videoFile.type || "video/mp4",
+          },
+        ];
+        formData.set("videos", JSON.stringify(videos));
+      } catch {
+        setUploading(false);
+        setError("Video upload failed. Please try again.");
+        return;
+      }
+      setUploading(false);
+    } else {
+      for (const file of compressedFilesRef.current) {
+        formData.append("images", file);
+      }
     }
+
     if (choices) formData.set("poll", JSON.stringify(choices));
     link.appendTo(formData);
 
@@ -397,25 +482,44 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
           ))}
         </div>
       )}
+      {videoPreview && (
+        <div className="mb-3 relative overflow-hidden rounded-lg border">
+          <video
+            src={videoPreview}
+            controls
+            playsInline
+            className="max-h-100 w-full bg-black"
+          />
+          <button
+            type="button"
+            onClick={removeVideo}
+            className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-xs text-white hover:bg-black/80"
+          >
+            X
+          </button>
+        </div>
+      )}
       {error && <p className="mb-2 text-xs text-destructive">{error}</p>}
 
       <div className="flex items-center gap-2">
-        {previews.length < MAX_IMAGES && !pollOptions && (
+        {previews.length < MAX_IMAGES && !pollOptions && !videoPreview && (
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-dashed px-3 py-1.5 text-xs text-muted-foreground transition hover:border-primary/40 hover:text-primary"
           >
             <ImageIcon className="size-3.5" />
-            Add images ({previews.length}/{MAX_IMAGES})
+            {previews.length > 0
+              ? `Add media (${previews.length}/${MAX_IMAGES})`
+              : "Add media"}
           </button>
         )}
 
-        {/* A post is either a poll or a gallery: the two compete for the same
+        {/* A post is either a poll or a gallery/video: they compete for the same
             space under the question, and mixing them muddies what is being
-            asked. Attaching images first hides the button rather than
-            discarding what was already picked. */}
-        {!pollOptions && previews.length === 0 && (
+            asked. Attaching media first hides the button rather than discarding
+            what was already picked. */}
+        {!pollOptions && previews.length === 0 && !videoPreview && (
           <button
             type="button"
             onClick={() => setPollOptions(["", ""])}
@@ -429,7 +533,7 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
         <input
           ref={fileRef}
           type="file"
-          accept="image/*"
+          accept="image/*,video/*"
           multiple
           onChange={handleFileChange}
           className="hidden"
@@ -437,11 +541,13 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
         <Button
           type="button"
           onClick={handleSubmit}
-          disabled={compressing}
+          disabled={compressing || uploading}
           className="px-10 py-7.5 text-base"
         >
-          {compressing && <LoaderCircleIcon className="size-4 animate-spin" />}
-          Post
+          {(compressing || uploading) && (
+            <LoaderCircleIcon className="size-4 animate-spin" />
+          )}
+          {uploading ? "Uploading…" : "Post"}
         </Button>
       </div>
     </form>

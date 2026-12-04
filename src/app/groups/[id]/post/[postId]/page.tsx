@@ -7,6 +7,7 @@ import { PostPageClient } from "./post-page-client";
 import { db } from "@/index";
 import { likes, posts, user } from "@/db/schema";
 import { eq, and, count, inArray } from "drizzle-orm";
+import { parseVideos } from "@/lib/media";
 
 export default async function PostPage({
   params,
@@ -39,6 +40,7 @@ export default async function PostPage({
         id: posts.id,
         content: posts.content,
         images: posts.images,
+        videos: posts.videos,
         createdAt: posts.createdAt,
         userName: user.name,
         userImage: user.image,
@@ -53,7 +55,11 @@ export default async function PostPage({
         if (Array.isArray(images)) return images;
         try { return JSON.parse(images as string); } catch { return []; }
       };
-      origPost = { ...orig, images: parseImages(orig.images) };
+      origPost = {
+        ...orig,
+        images: parseImages(orig.images),
+        videos: parseVideos(orig.videos),
+      };
     }
   }
 
@@ -74,6 +80,7 @@ export default async function PostPage({
         originalPostId: post.originalPostId,
         origContent: origPost?.content ?? null,
         origImages: origPost?.images ?? null,
+        origVideos: origPost?.videos ?? null,
         origUserName: origPost?.userName ?? null,
         origUserImage: origPost?.userImage ?? null,
         origCreatedAt: origPost?.createdAt ?? null,

@@ -5,6 +5,8 @@ import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Heart, MessageCircle } from "lucide-react";
 import { timeAgo, containsArabic } from "@/lib/utils";
 import { PostImages } from "./post-images";
+import { PostVideo } from "./post-video";
+import type { PostVideo as PostVideoData } from "@/lib/media";
 import { PostActionMenu } from "./post-action-menu";
 import { EditPostDialog } from "./edit-post-dialog";
 import { ShareDialog } from "./share-dialog";
@@ -31,6 +33,7 @@ type Post = {
   userImage: string | null;
   content: string;
   images: string[];
+  videos: PostVideoData[];
   linkPreview: LinkPreview | null;
   poll: PollResults | null;
   likeCount: number;
@@ -38,6 +41,7 @@ type Post = {
   originalPostId: string | null;
   origContent: string | null;
   origImages: string[] | null;
+  origVideos: PostVideoData[] | null;
   origUserName: string | null;
   origUserImage: string | null;
   origCreatedAt: Date | null;
@@ -314,11 +318,15 @@ export function PostList({
                               {post.origContent && (
                                 <p dir="auto" className={`text-sm whitespace-pre-wrap${containsArabic(post.origContent) ? " font-arabic" : ""}`}><MentionContent content={post.origContent} /></p>
                               )}
-                              {post.origImages && post.origImages.length > 0 && (
+                              {post.origVideos && post.origVideos.length > 0 ? (
+                                <div className="mt-2">
+                                  <PostVideo video={post.origVideos[0]} />
+                                </div>
+                              ) : post.origImages && post.origImages.length > 0 ? (
                                 <div className="mt-2">
                                   <PostImages images={post.origImages} />
                                 </div>
-                              )}
+                              ) : null}
                             </>
                           ) : (
                             <p className="text-sm text-muted-foreground italic">
@@ -345,7 +353,13 @@ export function PostList({
                       </div>
                     )}
 
-                    <PostImages images={post.images} />
+                    {post.videos.length > 0 ? (
+                      <div className="px-4 pb-1">
+                        <PostVideo video={post.videos[0]} />
+                      </div>
+                    ) : (
+                      <PostImages images={post.images} />
+                    )}
 
                     {(pollStates.get(post.id) ?? post.poll) && (
                       <PollBlock

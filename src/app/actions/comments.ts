@@ -5,6 +5,7 @@ import { db } from "@/index";
 import { comments, commentLikes, posts, user } from "@/db/schema";
 import { eq, and, desc, count, isNull, inArray } from "drizzle-orm";
 import { parseLinkPreview } from "@/lib/links";
+import { parseVideos } from "@/lib/media";
 import { loadPollResults } from "@/app/lib/polls";
 import { headers } from "next/headers";
 
@@ -22,6 +23,7 @@ export async function getPost(postId: string) {
       userImage: user.image,
       content: posts.content,
       images: posts.images,
+      videos: posts.videos,
       linkPreview: posts.linkPreview,
       poll: posts.poll,
       createdAt: posts.createdAt,
@@ -48,6 +50,7 @@ export async function getPost(postId: string) {
   return {
     ...post,
     images: parseImages(post.images),
+    videos: parseVideos(post.videos),
     linkPreview: parseLinkPreview(post.linkPreview),
     poll: pollResults.get(post.id) ?? null,
   };
