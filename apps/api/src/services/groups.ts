@@ -1,0 +1,1204 @@
+import { and, count, desc, eq, inArray, like, lt } from "drizzle-orm";
+import {
+  joinRequests,
+  likes,
+  member as memberTable,
+  organization,
+  pollVotes,
+  posts,
+  user,
+} from "@groupss/db/schema";
+import type {
+  CreateGroupResult,
+  CreatePostResult,
+  EditPostResult,
+  FeedPage,
+  FeedPost,
+  GroupPageData,
+  HomeGroup,
+  HomeGroups,
+  LikeResult,
+  MemberSearchResult,
+  MyPendingPost,
+  PendingPost,
+  PollVoteResult,
+  SharePostResult,
+  VideoUploadTarget,
+} from "@groupss/shared/api-types";
+import { newId } from "@groupss/shared/id";
+import { parseLinkPreview } from "@groupss/shared/links";
+import { parseVideos, type PostVideo } from "@groupss/shared/media";
+import {
+  buildPoll,
+  buildPollResults,
+  parsePoll,
+  unvotedPollResults,
+} from "@groupss/shared/poll";
+import { groupTopic } from "@groupss/shared/realtime";
+import { auth } from "../auth";
+import { db } from "../db";
+import { fail, type Viewer } from "../http";
+import { resolvePostLinkPreview } from "../lib/link-preview";
+import {
+  recordPostLikeNotification,
+  removePostLikeNotification,
+} from "../lib/notifications";
+import { loadPollCounts, loadPollResults } from "../lib/polls";
+import { parseImages } from "../lib/posts";
+import {
+  extensionOf,
+  publicUrl,
+  removeStoredFiles,
+  storageBucket,
+  uploadGroupCover,
+  uploadPublicFile,
+} from "../lib/storage";
+import { env } from "../env";
+import { announceMembership, publish } from "../realtime/bus";
+
+const MAX_FEED_PAGE = 50;
+
+const slugFor = (name: string) =>
+  name.trim().toLowerCase().replace(/\s+/g, "-") + "-" + newId().slice(0, 8);
+
+const parseMetadata = (metadata: unknown): Record<string, unknown> | null => {
+  if (!metadata) return null;
+  if (typeof metadata === "object") return metadata as Record<string, unknown>;
+  try {
+    return JSON.parse(metadata as string);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Validate the client-supplied `videos` payload for createPost. Each entry's
+ * `src` must live under this group's own video folder in Storage, so a caller
+ * can't attach a URL it was never granted an upload token for.
+ */
+const parsePostVideos = (raw: unknown, groupId: string): PostVideo[] => {
+  if (typeof raw !== "string" || !raw) return [];
+  const base = publicUrl(`${groupId}/posts/videos/`);
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (v): v is PostVideo =>
+          v && typeof v.src === "string" && v.src.startsWith(base),
+      )
+      .map((v) => ({
+        id: typeof v.id === "string" ? v.id : newId(),
+        status: v.status === "ready" ? "ready" : "processing",
+        src: v.src,
+        type: typeof v.type === "string" ? v.type : "video/mp4",
+        ...(typeof v.poster === "string" ? { poster: v.poster } : {}),
+        ...(typeof v.hls === "string" ? { hls: v.hls } : {}),
+      }));
+  } catch {
+    return [];
+  }
+};
+
+/** The caller's membership in a group, or undefined if they aren't in it. */
+async function findMembership(headers: Headers, groupId: string, userId: string) {
+  let memberResult = null;
+  try {
+    memberResult = await auth.api.getFullOrganization({
+      headers,
+      query: { organizationId: groupId },
+    });
+  } catch {
+    // Not a member — the lookup itself is refused.
+  }
+  return memberResult?.members.find((m) => m.userId === userId);
+}
+
+async function uploadPostImages(
+  files: File[],
+  pathFor: (file: File, index: number) => string,
+): Promise<string[]> {
+  const urls: string[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    if (file && file.size > 0) {
+      const url = await uploadPublicFile(pathFor(file, i), file);
+      if (url) urls.push(url);
+    }
+  }
+  return urls;
+}
+
+const formFiles = (formData: FormData, key: string) =>
+  formData.getAll(key).filter((f): f is File => f instanceof File);
+
+const formString = (formData: FormData, key: string) => {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : null;
+};
+
+// ---- Groups ----------------------------------------------------------------
+
+export async function createGroup(
+  viewer: Viewer,
+  formData: FormData,
+): Promise<CreateGroupResult> {
+  const name = formString(formData, "name");
+  const description = formString(formData, "description");
+  const coverFile = formFiles(formData, "cover")[0] ?? null;
+
+  if (!name || name.trim().length === 0) {
+    fail(400, "Group name is required");
+  }
+
+  const groupId = newId();
+  let logo: string | undefined;
+  if (coverFile && coverFile.size > 0) {
+    logo = (await uploadGroupCover(coverFile, groupId)) ?? undefined;
+  }
+
+  const result = await auth.api.createOrganization({
+    body: {
+      name: name.trim(),
+      slug: slugFor(name),
+      logo,
+      metadata: { description: description?.trim() || "" },
+      userId: viewer.id,
+    },
+  });
+
+  if (!result) {
+    fail(500, "Failed to create group");
+  }
+
+  announceMembership(viewer.id, { groupId: result.id, joined: true });
+
+  return { id: result.id };
+}
+
+/**
+ * Splits every group into the two home-page tabs: the ones the user is already
+ * in, and the ones they could join. "Discover" deliberately includes private
+ * groups too — a private group can be joined by request, so hiding it from here
+ * left no way to ever find it.
+ */
+export async function listHomeGroups(viewer: Viewer): Promise<HomeGroups> {
+  const allOrgs = await db
+    .select({
+      id: organization.id,
+      name: organization.name,
+      logo: organization.logo,
+    })
+    .from(organization)
+    .orderBy(desc(organization.createdAt));
+
+  const memberships = await db
+    .select({ organizationId: memberTable.organizationId })
+    .from(memberTable)
+    .where(eq(memberTable.userId, viewer.id));
+
+  const memberOrgIds = new Set(memberships.map((m) => m.organizationId));
+
+  const joined: HomeGroup[] = [];
+  const discover: HomeGroup[] = [];
+  for (const org of allOrgs) {
+    (memberOrgIds.has(org.id) ? joined : discover).push(org);
+  }
+
+  return { joined, discover };
+}
+
+export async function getApprovedPosts(
+  viewer: Viewer,
+  groupId: string,
+  cursor?: string,
+  limit = 10,
+): Promise<FeedPage> {
+  const pageSize = Math.min(Math.max(1, Math.floor(limit) || 10), MAX_FEED_PAGE);
+
+  const conditions = [eq(posts.groupId, groupId), eq(posts.status, "approved")];
+  if (cursor) {
+    const cursorDate = new Date(cursor);
+    if (Number.isNaN(cursorDate.getTime())) fail(400, "Invalid cursor");
+    conditions.push(lt(posts.approvedAt, cursorDate));
+  }
+
+  const result = await db
+    .select({
+      id: posts.id,
+      userId: posts.userId,
+      userName: user.name,
+      userHandle: user.handle,
+      userImage: user.image,
+      content: posts.content,
+      images: posts.images,
+      videos: posts.videos,
+      linkPreview: posts.linkPreview,
+      poll: posts.poll,
+      createdAt: posts.createdAt,
+      approvedAt: posts.approvedAt,
+      originalPostId: posts.originalPostId,
+    })
+    .from(posts)
+    .where(and(...conditions))
+    .leftJoin(user, eq(posts.userId, user.id))
+    .orderBy(desc(posts.approvedAt))
+    .limit(pageSize + 1);
+
+  const hasMore = result.length > pageSize;
+  const items = hasMore ? result.slice(0, pageSize) : result;
+
+  const sharedPostIds = items
+    .map((p) => p.originalPostId)
+    .filter((id): id is string => id !== null);
+
+  const origPosts =
+    sharedPostIds.length > 0
+      ? await db
+          .select({
+            id: posts.id,
+            content: posts.content,
+            images: posts.images,
+            videos: posts.videos,
+            createdAt: posts.createdAt,
+            userName: user.name,
+            userImage: user.image,
+          })
+          .from(posts)
+          .leftJoin(user, eq(posts.userId, user.id))
+          .where(inArray(posts.id, sharedPostIds))
+      : [];
+
+  const origPostMap = new Map(origPosts.map((p) => [p.id, p]));
+
+  const postIds = items.map((p) => p.id);
+
+  const likeCounts =
+    postIds.length > 0
+      ? await db
+          .select({ postId: likes.postId, count: count() })
+          .from(likes)
+          .where(inArray(likes.postId, postIds))
+          .groupBy(likes.postId)
+      : [];
+
+  const userLikes =
+    postIds.length > 0
+      ? await db
+          .select({ postId: likes.postId })
+          .from(likes)
+          .where(
+            and(eq(likes.userId, viewer.id), inArray(likes.postId, postIds)),
+          )
+      : [];
+
+  const likeCountMap = new Map(
+    likeCounts.map((l) => [l.postId, Number(l.count)]),
+  );
+  const userLikeSet = new Set(userLikes.map((l) => l.postId));
+
+  const pollResults = await loadPollResults(items, viewer.id);
+
+  const feed: FeedPost[] = items.map((p) => {
+    const orig = p.originalPostId ? origPostMap.get(p.originalPostId) : null;
+    return {
+      ...p,
+      images: parseImages(p.images),
+      videos: parseVideos(p.videos),
+      linkPreview: parseLinkPreview(p.linkPreview),
+      // Already counted, already percentaged — the feed renders a poll without
+      // knowing anything about how votes are stored.
+      poll: pollResults.get(p.id) ?? null,
+      likeCount: likeCountMap.get(p.id) ?? 0,
+      hasLiked: userLikeSet.has(p.id),
+      origContent: orig?.content ?? null,
+      origImages: orig ? parseImages(orig.images) : null,
+      origVideos: orig ? parseVideos(orig.videos) : null,
+      origUserName: orig?.userName ?? null,
+      origUserImage: orig?.userImage ?? null,
+      origCreatedAt: orig?.createdAt ?? null,
+    };
+  });
+  const nextCursor = hasMore
+    ? (items[items.length - 1].approvedAt?.toISOString() ?? null)
+    : null;
+
+  return { posts: feed, nextCursor };
+}
+
+export async function getGroupPageData(
+  viewer: Viewer,
+  headers: Headers,
+  groupId: string,
+): Promise<GroupPageData | null> {
+  const [org] = await db
+    .select()
+    .from(organization)
+    .where(eq(organization.id, groupId));
+
+  if (!org) {
+    return null;
+  }
+
+  const meta = parseMetadata(org.metadata);
+
+  let orgResult = null;
+  try {
+    orgResult = await auth.api.getFullOrganization({
+      headers,
+      query: { organizationId: groupId },
+    });
+  } catch {
+    // User is not a member — orgResult stays null
+  }
+
+  const currentMember = orgResult?.members.find(
+    (m) => m.userId === viewer.id,
+  );
+
+  const isPublicGroup = !meta?.isPrivate;
+
+  // Fetch the current user's full profile (including Google photo URL)
+  const [currentUserProfile] = await db
+    .select({ image: user.image, handle: user.handle })
+    .from(user)
+    .where(eq(user.id, viewer.id));
+  const currentUserImage = currentUserProfile?.image ?? null;
+  const currentUserHandle = currentUserProfile?.handle ?? null;
+
+  const [joinRequest] = currentMember
+    ? []
+    : await db
+        .select()
+        .from(joinRequests)
+        .where(
+          and(
+            eq(joinRequests.groupId, groupId),
+            eq(joinRequests.userId, viewer.id),
+          ),
+        );
+
+  const pendingRequests =
+    currentMember?.role === "admin"
+      ? await db
+          .select({
+            id: joinRequests.id,
+            userId: joinRequests.userId,
+            userName: user.name,
+            userImage: user.image,
+            createdAt: joinRequests.createdAt,
+          })
+          .from(joinRequests)
+          .where(eq(joinRequests.groupId, groupId))
+          .leftJoin(user, eq(joinRequests.userId, user.id))
+      : [];
+
+  const pendingPostRows =
+    currentMember?.role === "admin"
+      ? await db
+          .select({
+            id: posts.id,
+            userId: posts.userId,
+            userName: user.name,
+            userImage: user.image,
+            content: posts.content,
+            images: posts.images,
+            videos: posts.videos,
+            linkPreview: posts.linkPreview,
+            poll: posts.poll,
+            createdAt: posts.createdAt,
+          })
+          .from(posts)
+          .where(and(eq(posts.groupId, groupId), eq(posts.status, "pending")))
+          .leftJoin(user, eq(posts.userId, user.id))
+      : [];
+
+  // Use getApprovedPosts for the initial page to get cursor-based pagination
+  const { posts: approvedPosts, nextCursor } =
+    currentMember || isPublicGroup
+      ? await getApprovedPosts(viewer, groupId, undefined, 10)
+      : { posts: [], nextCursor: null };
+
+  const myPendingRows = currentMember
+    ? await db
+        .select({
+          id: posts.id,
+          content: posts.content,
+          images: posts.images,
+          videos: posts.videos,
+          poll: posts.poll,
+          createdAt: posts.createdAt,
+        })
+        .from(posts)
+        .where(
+          and(
+            eq(posts.groupId, groupId),
+            eq(posts.userId, viewer.id),
+            eq(posts.status, "pending"),
+          ),
+        )
+        .orderBy(desc(posts.createdAt))
+    : [];
+
+  const members = (orgResult?.members ?? []).map((m) => ({
+    id: m.id,
+    userId: m.userId,
+    userName: m.user?.name ?? null,
+    userImage: m.user?.image ?? null,
+    role: m.role as string,
+  }));
+
+  // A pending poll has no votes yet, so its choices are shown as written —
+  // moderation is about the question, not the tally.
+  const pendingPosts: PendingPost[] = pendingPostRows.map((p) => ({
+    ...p,
+    images: parseImages(p.images),
+    videos: parseVideos(p.videos),
+    linkPreview: parseLinkPreview(p.linkPreview),
+    poll: unvotedPollResults(p.poll),
+  }));
+
+  const myPendingPosts: MyPendingPost[] = myPendingRows.map((p) => ({
+    ...p,
+    images: parseImages(p.images),
+    videos: parseVideos(p.videos),
+    poll: unvotedPollResults(p.poll),
+  }));
+
+  return {
+    // Only what the page renders. The full Better Auth organization carries
+    // every member's email, which has no business leaving the server.
+    organization: {
+      id: org.id,
+      name: org.name,
+      slug: org.slug,
+      logo: org.logo,
+      metadata: org.metadata,
+      createdAt: org.createdAt,
+    },
+    currentMember: currentMember
+      ? {
+          id: currentMember.id,
+          userId: currentMember.userId,
+          role: currentMember.role as string,
+          user: currentMember.user
+            ? {
+                name: currentMember.user.name ?? null,
+                image: currentMember.user.image ?? null,
+              }
+            : null,
+        }
+      : null,
+    currentUserImage,
+    currentUserHandle,
+    joinRequest: joinRequest
+      ? {
+          id: joinRequest.id,
+          groupId: joinRequest.groupId,
+          userId: joinRequest.userId,
+          createdAt: joinRequest.createdAt,
+        }
+      : null,
+    pendingRequests,
+    pendingPosts,
+    approvedPosts,
+    approvedNextCursor: nextCursor,
+    myPendingPosts,
+    members,
+  };
+}
+
+export async function requestToJoin(
+  viewer: Viewer,
+  groupId: string,
+): Promise<void> {
+  const [existing] = await db
+    .select()
+    .from(joinRequests)
+    .where(
+      and(eq(joinRequests.groupId, groupId), eq(joinRequests.userId, viewer.id)),
+    );
+
+  if (existing) {
+    return;
+  }
+
+  const [org] = await db
+    .select()
+    .from(organization)
+    .where(eq(organization.id, groupId));
+
+  if (!org) {
+    fail(404, "Group not found");
+  }
+
+  const meta = parseMetadata(org.metadata);
+  const isPublic = !meta?.isPrivate;
+
+  if (isPublic) {
+    await auth.api.addMember({
+      body: {
+        organizationId: groupId,
+        userId: viewer.id,
+        role: "member",
+      },
+    });
+    announceMembership(viewer.id, { groupId, joined: true });
+  } else {
+    await db.insert(joinRequests).values({
+      id: newId(),
+      groupId,
+      userId: viewer.id,
+      createdAt: new Date(),
+    });
+  }
+}
+
+export async function handleJoinRequest(
+  _viewer: Viewer,
+  groupId: string,
+  requestId: string,
+  action: "approve" | "reject",
+): Promise<void> {
+  const [jr] = await db
+    .select()
+    .from(joinRequests)
+    .where(eq(joinRequests.id, requestId));
+
+  if (!jr || jr.groupId !== groupId) {
+    fail(400, "Invalid request");
+  }
+
+  await db.delete(joinRequests).where(eq(joinRequests.id, requestId));
+
+  if (action === "approve") {
+    await auth.api.addMember({
+      body: {
+        organizationId: groupId,
+        userId: jr.userId,
+        role: "member",
+      },
+    });
+    announceMembership(jr.userId, { groupId, joined: true });
+  }
+}
+
+export async function leaveGroup(viewer: Viewer, groupId: string): Promise<void> {
+  const [memberRecord] = await db
+    .select()
+    .from(memberTable)
+    .where(
+      and(
+        eq(memberTable.organizationId, groupId),
+        eq(memberTable.userId, viewer.id),
+      ),
+    );
+
+  if (!memberRecord) {
+    fail(403, "Not a member of this group");
+  }
+
+  if (memberRecord.role === "admin") {
+    fail(400, "Admins cannot leave. Delete the group instead.");
+  }
+
+  await db
+    .delete(memberTable)
+    .where(
+      and(
+        eq(memberTable.organizationId, groupId),
+        eq(memberTable.userId, viewer.id),
+      ),
+    );
+
+  await db
+    .delete(joinRequests)
+    .where(
+      and(eq(joinRequests.groupId, groupId), eq(joinRequests.userId, viewer.id)),
+    );
+
+  announceMembership(viewer.id, { groupId, joined: false });
+}
+
+export async function deleteGroup(
+  _viewer: Viewer,
+  headers: Headers,
+  groupId: string,
+): Promise<void> {
+  const groupPosts = await db
+    .select({ images: posts.images })
+    .from(posts)
+    .where(eq(posts.groupId, groupId));
+
+  const imageUrls = groupPosts.flatMap((p) => parseImages(p.images));
+
+  await db.delete(posts).where(eq(posts.groupId, groupId));
+  await db.delete(joinRequests).where(eq(joinRequests.groupId, groupId));
+
+  await removeStoredFiles(imageUrls);
+
+  await auth.api.deleteOrganization({
+    headers,
+    body: {
+      organizationId: groupId,
+    },
+  });
+}
+
+export async function kickMember(
+  _viewer: Viewer,
+  headers: Headers,
+  groupId: string,
+  memberId: string,
+): Promise<void> {
+  const result = await auth.api.removeMember({
+    headers,
+    body: {
+      organizationId: groupId,
+      memberIdOrEmail: memberId,
+    },
+  });
+
+  const removedUserId = result?.member?.userId;
+  if (removedUserId) {
+    announceMembership(removedUserId, { groupId, joined: false });
+  }
+}
+
+export async function updateGroupSettings(
+  viewer: Viewer,
+  groupId: string,
+  formData: FormData,
+): Promise<void> {
+  const name = formString(formData, "name");
+  const description = formString(formData, "description");
+  const isPrivate = formData.get("isPrivate") === "true";
+  const autoApprovePosts = formData.get("autoApprovePosts") === "true";
+  const coverFile = formFiles(formData, "cover")[0] ?? null;
+
+  const [org] = await db
+    .select()
+    .from(organization)
+    .where(eq(organization.id, groupId));
+
+  if (!org) {
+    fail(404, "Group not found");
+  }
+
+  const [adminMember] = await db
+    .select()
+    .from(memberTable)
+    .where(
+      and(
+        eq(memberTable.organizationId, groupId),
+        eq(memberTable.userId, viewer.id),
+        eq(memberTable.role, "admin"),
+      ),
+    );
+
+  if (!adminMember) {
+    fail(403, "Only the admin can change settings");
+  }
+
+  const updates: Partial<typeof organization.$inferInsert> = {};
+
+  if (name && name.trim().length > 0 && name.trim() !== org.name) {
+    updates.name = name.trim();
+    updates.slug = slugFor(name);
+  }
+
+  if (coverFile && coverFile.size > 0) {
+    const logo = await uploadPublicFile(
+      `${groupId}/cover_${newId()}.${extensionOf(coverFile)}`,
+      coverFile,
+    );
+    if (logo) updates.logo = logo;
+  }
+
+  const currentMeta = parseMetadata(org.metadata) || {};
+  const newMeta = {
+    ...currentMeta,
+    description: description?.trim() || currentMeta.description || "",
+    isPrivate: isPrivate,
+    autoApprovePosts: autoApprovePosts,
+  };
+  updates.metadata = JSON.stringify(newMeta);
+
+  await db
+    .update(organization)
+    .set(updates)
+    .where(eq(organization.id, groupId));
+}
+
+export async function searchGroupMembers(
+  _viewer: Viewer,
+  groupId: string,
+  query: string,
+): Promise<MemberSearchResult[]> {
+  if (query.length < 2) return [];
+
+  return db
+    .select({
+      userId: user.id,
+      name: user.name,
+      handle: user.handle,
+      image: user.image,
+    })
+    .from(memberTable)
+    .innerJoin(user, eq(memberTable.userId, user.id))
+    .where(
+      and(
+        eq(memberTable.organizationId, groupId),
+        like(user.handle, `${query.toLowerCase()}%`),
+      ),
+    )
+    .limit(5);
+}
+
+// ---- Posts -----------------------------------------------------------------
+
+/**
+ * Mint a one-shot signed URL the browser uploads a video straight to, keeping
+ * the file out of the API's request body. The path is fixed server-side under
+ * the group's own folder, and only members can ask for one.
+ */
+export async function createVideoUploadUrl(
+  viewer: Viewer,
+  headers: Headers,
+  groupId: string,
+  ext: string,
+): Promise<VideoUploadTarget> {
+  const member = await findMembership(headers, groupId, viewer.id);
+  if (!member) {
+    fail(403, "Not a member");
+  }
+
+  const safeExt = /^[a-z0-9]{1,5}$/i.test(ext) ? ext.toLowerCase() : "mp4";
+  const videoId = newId();
+  const path = `${groupId}/posts/videos/${videoId}/original.${safeExt}`;
+
+  const { data, error } = await storageBucket().createSignedUploadUrl(path);
+  if (error || !data) {
+    fail(502, "Could not create an upload URL");
+  }
+
+  return {
+    videoId,
+    bucket: env.SUPABASE_STORAGE_BUCKET,
+    path,
+    token: data.token,
+    publicUrl: publicUrl(path),
+  };
+}
+
+export async function createPost(
+  viewer: Viewer,
+  headers: Headers,
+  groupId: string,
+  formData: FormData,
+): Promise<CreatePostResult> {
+  const content = formString(formData, "content") || "";
+  const imageFiles = formFiles(formData, "images");
+  const hasImages = imageFiles.some((f) => f.size > 0);
+
+  // Videos are uploaded straight to Storage from the browser, so the client
+  // hands us the finished URLs rather than the files. Accept only URLs under
+  // this group's own video folder, so a client can't point a post at
+  // arbitrary storage.
+  const videos = parsePostVideos(formData.get("videos"), groupId);
+  const hasVideos = videos.length > 0;
+
+  if (hasImages && hasVideos) {
+    fail(400, "A post can't mix images and videos");
+  }
+
+  // Option ids are minted server-side here, so a vote can only ever name an
+  // option this server wrote. Throws on a malformed or too-short poll.
+  let poll;
+  try {
+    poll = buildPoll(formData.get("poll"), newId);
+  } catch (error) {
+    fail(400, error instanceof Error ? error.message : "Invalid poll");
+  }
+
+  if (poll && !content.trim()) {
+    fail(400, "A poll needs a question");
+  }
+
+  if (!content.trim() && !hasImages && !hasVideos) {
+    fail(400, "Post content, an image, or a video is required");
+  }
+
+  const currentMember = await findMembership(headers, groupId, viewer.id);
+
+  if (!currentMember) {
+    fail(403, "Not a member");
+  }
+
+  const isAdmin = currentMember.role === "admin";
+
+  // Admins always post directly; other members do too when the group is set to
+  // auto-approve posts, otherwise the post waits in the pending queue.
+  const [orgRow] = await db
+    .select({ metadata: organization.metadata })
+    .from(organization)
+    .where(eq(organization.id, groupId));
+  const autoApprove = !!parseMetadata(orgRow?.metadata)?.autoApprovePosts;
+  const approved = isAdmin || autoApprove;
+
+  const postId = newId();
+  const imageUrls = await uploadPostImages(
+    imageFiles,
+    (file, i) => `${groupId}/posts/${postId}_${i}.${extensionOf(file)}`,
+  );
+
+  // The card is fetched here from the post's own text. The composer only says
+  // which link it settled on, or an empty value to mean it was dismissed.
+  const linkPreview = await resolvePostLinkPreview(
+    content,
+    formString(formData, "previewUrl"),
+  );
+
+  await db.insert(posts).values({
+    id: postId,
+    groupId,
+    userId: viewer.id,
+    content: content.trim(),
+    images: imageUrls.length > 0 ? JSON.stringify(imageUrls) : null,
+    videos: hasVideos ? JSON.stringify(videos) : null,
+    linkPreview,
+    poll: poll ? JSON.stringify(poll) : null,
+    status: approved ? "approved" : "pending",
+    createdAt: new Date(),
+    approvedAt: approved ? new Date() : null,
+  });
+
+  // The poll comes back with the ids the server minted, so the optimistic post
+  // the composer already rendered becomes answerable without a refresh.
+  return { id: postId, poll: poll ? buildPollResults(poll, {}, null) : null };
+}
+
+/**
+ * Records the caller's choice on a poll, or moves it if they already answered.
+ * There is no way to withdraw a vote — a poll asks which one you pick, not
+ * whether you have an opinion.
+ *
+ * Returns the whole tally rather than a delta, and broadcasts the same thing,
+ * so a client that missed an event still lands on the right numbers.
+ */
+export async function votePoll(
+  viewer: Viewer,
+  headers: Headers,
+  postId: string,
+  optionId: string,
+): Promise<PollVoteResult> {
+  const userId = viewer.id;
+
+  const [post] = await db
+    .select({ poll: posts.poll, groupId: posts.groupId, status: posts.status })
+    .from(posts)
+    .where(eq(posts.id, postId));
+
+  if (!post) {
+    fail(404, "Post not found");
+  }
+
+  // A poll under review isn't in anyone's feed yet, so a vote on one could
+  // only have come from outside the UI.
+  if (post.status !== "approved") {
+    fail(400, "This poll is not open yet");
+  }
+
+  const poll = parsePoll(post.poll);
+  if (!poll) {
+    fail(400, "This post is not a poll");
+  }
+
+  // The client names an option; the server checks it against the options it
+  // stored, so a request cannot invent a choice that was never offered.
+  if (!poll.options.some((option) => option.id === optionId)) {
+    fail(400, "Unknown poll choice");
+  }
+
+  // Voting is a member's act — the same bar as posting. Rendering the poll to
+  // a visitor of a public group is not permission to answer it.
+  const member = await findMembership(headers, post.groupId, userId);
+  if (!member) {
+    fail(403, "Not a member");
+  }
+
+  const now = new Date();
+
+  // One statement, so two fast clicks cannot leave a voter with two rows: the
+  // unique index on (post_id, user_id) turns the second into the update.
+  await db
+    .insert(pollVotes)
+    .values({
+      id: newId(),
+      postId,
+      optionId,
+      userId,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [pollVotes.postId, pollVotes.userId],
+      set: { optionId, updatedAt: now },
+    });
+
+  const counts = await loadPollCounts(postId);
+
+  publish(groupTopic(post.groupId), {
+    kind: "poll-vote",
+    postId,
+    groupId: post.groupId,
+    counts,
+    actorId: userId,
+  });
+
+  return { counts, votedOptionId: optionId };
+}
+
+export async function handlePostApproval(
+  _viewer: Viewer,
+  groupId: string,
+  postId: string,
+  action: "approve" | "reject",
+): Promise<void> {
+  const [post] = await db.select().from(posts).where(eq(posts.id, postId));
+
+  if (!post || post.groupId !== groupId) {
+    fail(400, "Invalid post");
+  }
+
+  if (action === "approve") {
+    await db
+      .update(posts)
+      .set({ status: "approved", approvedAt: new Date() })
+      .where(eq(posts.id, postId));
+  } else {
+    await db.delete(posts).where(eq(posts.id, postId));
+    await removeStoredFiles(parseImages(post.images));
+  }
+}
+
+export async function deletePost(
+  _viewer: Viewer,
+  groupId: string,
+  postId: string,
+): Promise<void> {
+  const [post] = await db
+    .select({ images: posts.images })
+    .from(posts)
+    .where(and(eq(posts.id, postId), eq(posts.groupId, groupId)));
+
+  await db
+    .delete(posts)
+    .where(and(eq(posts.id, postId), eq(posts.groupId, groupId)));
+
+  if (post) {
+    await removeStoredFiles(parseImages(post.images));
+  }
+}
+
+export async function editPost(
+  viewer: Viewer,
+  groupId: string,
+  postId: string,
+  formData: FormData,
+): Promise<EditPostResult> {
+  const content = formString(formData, "content");
+  const existingUrlsJson = formString(formData, "existingUrls");
+  let existingUrls: string[] = [];
+  if (existingUrlsJson) {
+    try {
+      const parsed = JSON.parse(existingUrlsJson);
+      if (Array.isArray(parsed)) {
+        existingUrls = parsed.filter((u): u is string => typeof u === "string");
+      }
+    } catch {
+      fail(400, "Invalid existingUrls");
+    }
+  }
+  const newFiles = formFiles(formData, "newFiles");
+
+  const [post] = await db
+    .select()
+    .from(posts)
+    .where(and(eq(posts.id, postId), eq(posts.groupId, groupId)));
+
+  if (!post) {
+    fail(404, "Post not found");
+  }
+
+  if (post.userId !== viewer.id) {
+    fail(403, "You can only edit your own posts");
+  }
+
+  const finalContent = content?.trim() || "";
+
+  if (!finalContent && existingUrls.length === 0 && newFiles.length === 0) {
+    fail(400, "Post content or an image is required");
+  }
+
+  const uploaded = await uploadPostImages(
+    newFiles,
+    (file) => `${groupId}/posts/${postId}_edit_${newId()}.${extensionOf(file)}`,
+  );
+  const imageUrls = [...existingUrls, ...uploaded];
+
+  // Re-derived from the edited text: taking a link out has to take its card
+  // with it, and swapping in another has to bring the right one.
+  const linkPreview = await resolvePostLinkPreview(
+    finalContent,
+    formString(formData, "previewUrl"),
+  );
+
+  await db
+    .update(posts)
+    .set({
+      content: finalContent,
+      images: imageUrls.length > 0 ? JSON.stringify(imageUrls) : null,
+      linkPreview,
+    })
+    .where(eq(posts.id, postId));
+
+  return { images: imageUrls, linkPreview: parseLinkPreview(linkPreview) };
+}
+
+export async function toggleLikePost(
+  viewer: Viewer,
+  postId: string,
+): Promise<LikeResult> {
+  const userId = viewer.id;
+
+  // Needed for both sides of the realtime story: the author is who gets the
+  // notification, and the group is the topic the new count is published on.
+  const [post] = await db
+    .select({ authorId: posts.userId, groupId: posts.groupId })
+    .from(posts)
+    .where(eq(posts.id, postId));
+
+  if (!post) {
+    fail(404, "Post not found");
+  }
+
+  // Atomic toggle — no read-then-write window. The DELETE either claims the
+  // existing row or reports none (Postgres serializes concurrent deletes on the
+  // row lock), and the INSERT cannot duplicate thanks to the unique index on
+  // (post_id, user_id).
+  const deleted = await db
+    .delete(likes)
+    .where(and(eq(likes.postId, postId), eq(likes.userId, userId)))
+    .returning({ id: likes.id });
+
+  let liked: boolean;
+  if (deleted.length > 0) {
+    liked = false;
+  } else {
+    await db
+      .insert(likes)
+      .values({
+        id: newId(),
+        postId,
+        userId,
+        createdAt: new Date(),
+      })
+      .onConflictDoNothing({ target: [likes.postId, likes.userId] });
+    // Either we inserted, or a concurrent request beat us to it. Either way a
+    // like row now exists for this user.
+    liked = true;
+  }
+
+  const likeCount = await getLikeCount(postId);
+
+  // The like itself is already durable. Notification bookkeeping is secondary,
+  // so a failure here must not turn a successful like into an error for the
+  // person who clicked.
+  try {
+    const ref = { postId, actorId: userId, recipientId: post.authorId };
+    if (liked) await recordPostLikeNotification(ref);
+    else await removePostLikeNotification(ref);
+  } catch (error) {
+    console.error("failed to update like notification", error);
+  }
+
+  publish(groupTopic(post.groupId), {
+    kind: "post-like",
+    postId,
+    groupId: post.groupId,
+    likeCount,
+    actorId: userId,
+  });
+
+  return { liked, likeCount };
+}
+
+export async function getLikeCount(postId: string): Promise<number> {
+  const [result] = await db
+    .select({ count: count() })
+    .from(likes)
+    .where(eq(likes.postId, postId));
+  return Number(result?.count ?? 0);
+}
+
+export async function sharePost(
+  viewer: Viewer,
+  headers: Headers,
+  groupId: string,
+  formData: FormData,
+): Promise<SharePostResult> {
+  const content = formString(formData, "content") || "";
+  const originalPostId = formString(formData, "originalPostId");
+  const imageFiles = formFiles(formData, "images");
+
+  if (!originalPostId) {
+    fail(400, "Missing original post");
+  }
+
+  const [original] = await db
+    .select()
+    .from(posts)
+    .where(eq(posts.id, originalPostId));
+
+  if (!original || original.status !== "approved") {
+    fail(404, "Original post not found");
+  }
+
+  const currentMember = await findMembership(headers, groupId, viewer.id);
+
+  if (!currentMember) {
+    fail(403, "Not a member");
+  }
+
+  const isAdmin = currentMember.role === "admin";
+
+  // Mirror createPost: auto-approve for admins, and for members too when the
+  // group opts into it.
+  const [orgRow] = await db
+    .select({ metadata: organization.metadata })
+    .from(organization)
+    .where(eq(organization.id, groupId));
+  const autoApprove = !!parseMetadata(orgRow?.metadata)?.autoApprovePosts;
+  const approved = isAdmin || autoApprove;
+
+  const postId = newId();
+  const imageUrls = await uploadPostImages(
+    imageFiles,
+    (file, i) => `${groupId}/posts/${postId}_s_${i}.${extensionOf(file)}`,
+  );
+
+  await db.insert(posts).values({
+    id: postId,
+    groupId: original.groupId,
+    userId: viewer.id,
+    content: content.trim() || original.content,
+    images: imageUrls.length > 0 ? JSON.stringify(imageUrls) : null,
+    status: approved ? "approved" : "pending",
+    createdAt: new Date(),
+    approvedAt: approved ? new Date() : null,
+    originalPostId: original.originalPostId || original.id,
+  });
+
+  return { id: postId };
+}

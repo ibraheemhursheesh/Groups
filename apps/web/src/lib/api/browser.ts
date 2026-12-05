@@ -1,0 +1,44 @@
+import { createEndpoints } from "./endpoints";
+import { createRequester, PUBLIC_API_URL } from "./http";
+
+/**
+ * The API as client components call it. `credentials: "include"` sends the
+ * session cookie along even though the API is a different origin.
+ */
+const api = createEndpoints(
+  createRequester((path, init) =>
+    fetch(`${PUBLIC_API_URL}${path}`, { ...init, credentials: "include" }),
+  ),
+);
+
+export const {
+  checkHandleAvailability,
+  createComment,
+  createGroup,
+  createPost,
+  createProfilePost,
+  createVideoUploadUrl,
+  deleteGroup,
+  deletePost,
+  editPost,
+  getApprovedPosts,
+  getLinkPreview,
+  getNotifications,
+  getProfilePosts,
+  getReplies,
+  handleJoinRequest,
+  handlePostApproval,
+  kickMember,
+  leaveGroup,
+  markNotificationsRead,
+  requestToJoin,
+  searchGroupMembers,
+  seedTestAccounts,
+  setHandle,
+  sharePost,
+  toggleLikeComment,
+  toggleLikePost,
+  updateGroupSettings,
+  updateProfile,
+  votePoll,
+} = api;

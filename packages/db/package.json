@@ -1,0 +1,27 @@
+{
+  "name": "@groupss/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/client.ts",
+    "./schema": "./src/schema.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "studio": "drizzle-kit studio"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.2",
+    "pg": "^8.22.0"
+  },
+  "devDependencies": {
+    "@groupss/shared": "workspace:*",
+    "@types/node": "^20",
+    "@types/pg": "^8.20.0",
+    "dotenv": "^17.4.2",
+    "drizzle-kit": "1.0.0-rc.4",
+    "tsx": "^4.23.1",
+    "typescript": "^5"
+  }
+}
