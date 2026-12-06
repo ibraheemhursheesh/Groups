@@ -6,8 +6,11 @@ import { db } from "../db";
 import { publish } from "../realtime/bus";
 
 export const POST_LIKE = "post_like";
+export const POST_COMMENT = "post_comment";
 
-type LikeRef = {
+type PostNotificationType = typeof POST_LIKE | typeof POST_COMMENT;
+
+type PostActivityRef = {
   postId: string;
   actorId: string;
   recipientId: string;
@@ -21,12 +24,27 @@ type LikeRef = {
  * land — collapse into one "B, C and 3 others" line rather than a fresh
  * notification each.
  */
-export async function recordPostLikeNotification({
-  postId,
-  actorId,
-  recipientId,
-}: LikeRef): Promise<void> {
-  // Liking your own post is not news.
+export function recordPostLikeNotification(ref: PostActivityRef): Promise<void> {
+  return recordPostNotification(POST_LIKE, ref);
+}
+
+/**
+ * The same aggregation as likes, in a group of its own: every comment or reply
+ * on a post folds into one "B and C commented on your post" line for its
+ * author. Which comment the notification points at is worked out when the feed
+ * is read (the newest one), so nothing about the comment is stored here.
+ */
+export function recordPostCommentNotification(
+  ref: PostActivityRef,
+): Promise<void> {
+  return recordPostNotification(POST_COMMENT, ref);
+}
+
+async function recordPostNotification(
+  type: PostNotificationType,
+  { postId, actorId, recipientId }: PostActivityRef,
+): Promise<void> {
+  // Acting on your own post is not news.
   if (actorId === recipientId) return;
 
   const now = new Date();
@@ -41,7 +59,7 @@ export async function recordPostLikeNotification({
       .values({
         id: newId(),
         recipientId,
-        type: POST_LIKE,
+        type,
         targetId: postId,
         createdAt: now,
         updatedAt: now,
@@ -64,8 +82,8 @@ export async function recordPostLikeNotification({
         actorId,
         createdAt: now,
       })
-      // Unliking and liking again moves you to the front of the group rather
-      // than counting you a second time.
+      // Acting again (unliking and liking, a second comment) moves you to the
+      // front of the group rather than counting you a second time.
       .onConflictDoUpdate({
         target: [notificationActors.notificationId, notificationActors.actorId],
         set: { createdAt: now },
@@ -80,11 +98,24 @@ export async function recordPostLikeNotification({
  * Groups the recipient already read are left alone — those are history, and
  * rewriting them would make an already-seen notification change under them.
  */
-export async function removePostLikeNotification({
-  postId,
-  actorId,
-  recipientId,
-}: LikeRef): Promise<void> {
+export function removePostLikeNotification(ref: PostActivityRef): Promise<void> {
+  return removePostNotification(POST_LIKE, ref);
+}
+
+/**
+ * The comment counterpart: called once an actor has no comments left on the
+ * post, under the same open-groups-only rule as likes.
+ */
+export function removePostCommentNotification(
+  ref: PostActivityRef,
+): Promise<void> {
+  return removePostNotification(POST_COMMENT, ref);
+}
+
+async function removePostNotification(
+  type: PostNotificationType,
+  { postId, actorId, recipientId }: PostActivityRef,
+): Promise<void> {
   if (actorId === recipientId) return;
 
   const openGroups = await db
@@ -93,7 +124,7 @@ export async function removePostLikeNotification({
     .where(
       and(
         eq(notifications.recipientId, recipientId),
-        eq(notifications.type, POST_LIKE),
+        eq(notifications.type, type),
         eq(notifications.targetId, postId),
         isNull(notifications.readAt),
       ),

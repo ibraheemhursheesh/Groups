@@ -114,7 +114,7 @@ export function NotificationsBell({
           items.map((item) => (
             <DropdownMenuItem key={item.id} asChild>
               <Link
-                href={`/groups/${item.groupId}/post/${item.postId}`}
+                href={notificationHref(item)}
                 className={cn(
                   "flex cursor-pointer items-start gap-2 py-2",
                   (!item.read || highlighted.has(item.id)) && "bg-accent/50",
@@ -142,6 +142,20 @@ export function NotificationsBell({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/**
+ * Where a notification takes you. Comment notifications carry the comment to
+ * scroll to and highlight (plus its thread, if it is a reply) as search params,
+ * which the post page reads.
+ */
+export function notificationHref(item: NotificationItem): string {
+  const path = `/groups/${item.groupId}/post/${item.postId}`;
+  if (!item.commentId) return path;
+
+  const params = new URLSearchParams({ comment: item.commentId });
+  if (item.commentParentId) params.set("thread", item.commentParentId);
+  return `${path}?${params}`;
 }
 
 export function ActorAvatars({

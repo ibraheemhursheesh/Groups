@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  describePostComment,
   describePostLike,
   summarizeActors,
   MAX_NAMED_ACTORS,
@@ -68,5 +69,23 @@ describe("describePostLike", () => {
 
   it("says nothing when the group has emptied out", () => {
     expect(describePostLike([], 0)).toBe("");
+  });
+});
+
+describe("describePostComment", () => {
+  it("describes several commenters as one aggregated sentence", () => {
+    expect(describePostComment(["Person B", "Person C"], 4)).toBe(
+      "Person B, Person C and 2 others commented on your post",
+    );
+  });
+
+  it("describes a lone commenter", () => {
+    expect(describePostComment(["Person B"], 1)).toBe(
+      "Person B commented on your post",
+    );
+  });
+
+  it("says nothing when the group has emptied out", () => {
+    expect(describePostComment([], 0)).toBe("");
   });
 });

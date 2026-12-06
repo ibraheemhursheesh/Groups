@@ -41,6 +41,7 @@ type Post = {
   poll: PollResults | null;
   likeCount: number;
   hasLiked: boolean;
+  commentCount: number;
   originalPostId: string | null;
   origContent: string | null;
   origImages: string[] | null;
@@ -167,6 +168,7 @@ export function PostsWrapper({
           poll: optimisticPoll,
           likeCount: 0,
           hasLiked: false,
+          commentCount: 0,
           originalPostId: null,
           origContent: null,
           origImages: null,
@@ -307,6 +309,7 @@ export function PostsWrapper({
           poll: null,
           likeCount: 0,
           hasLiked: false,
+          commentCount: 0,
           originalPostId,
           origContent: origContent ?? null,
           origImages: origImages.length > 0 ? origImages : null,

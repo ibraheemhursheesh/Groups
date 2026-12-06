@@ -80,9 +80,9 @@ async function Dashboard() {
   return (
     <div className="mx-auto max-w-3xl px-4 py-12">
       <div className="mb-8 flex items-center justify-between flex-wrap">
+        <CreateGroupDialog />
         {/* Kept in the DOM but hidden on every viewport (display: none). */}
         <div className="hidden items-center gap-3">
-          <CreateGroupDialog />
           <SignOutButton />
         </div>
       </div>

@@ -62,6 +62,8 @@ export type FeedPost = {
   originalPostId: string | null;
   likeCount: number;
   hasLiked: boolean;
+  /** Comments on the post itself, not replies to them: the post page's count. */
+  commentCount: number;
   origContent: string | null;
   origImages: string[] | null;
   origVideos: PostVideo[] | null;
@@ -100,6 +102,7 @@ export type CreatePostResult = { id: string; poll: PollResults | null };
 export type EditPostResult = { images: string[]; linkPreview: LinkPreview | null };
 export type SharePostResult = { id: string };
 export type LikeResult = { liked: boolean; likeCount: number };
+export type EditCommentResult = { content: string };
 export type PollVoteResult = {
   counts: Record<string, number>;
   votedOptionId: string;
@@ -213,6 +216,12 @@ export type NotificationItem = {
   postId: string;
   groupId: string;
   postPreview: string;
+  // For comment notifications, the newest comment in the group: the one the
+  // post page scrolls to and highlights. `commentParentId` is set when that
+  // comment is a reply, since its thread has to be opened before it can be
+  // shown. Both are null for likes.
+  commentId: string | null;
+  commentParentId: string | null;
   actorImages: (string | null)[];
   actorCount: number;
   read: boolean;

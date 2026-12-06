@@ -3,6 +3,7 @@ import type {
   CreatedProfilePost,
   CreateGroupResult,
   CreatePostResult,
+  EditCommentResult,
   EditPostResult,
   FeedPage,
   GroupPageData,
@@ -168,6 +169,14 @@ export function createEndpoints(api: Requester) {
 
     toggleLikeComment: (commentId: string) =>
       api.send<LikeResult>("POST", `/api/comments/${seg(commentId)}/like`),
+
+    updateComment: (commentId: string, content: string) =>
+      api.send<EditCommentResult>("PATCH", `/api/comments/${seg(commentId)}`, {
+        content,
+      }),
+
+    deleteComment: (commentId: string) =>
+      api.send<void>("DELETE", `/api/comments/${seg(commentId)}`),
 
     // ---- Notifications -----------------------------------------------------
 

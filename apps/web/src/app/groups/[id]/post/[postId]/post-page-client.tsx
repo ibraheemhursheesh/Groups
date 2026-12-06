@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useState, useRef } from "react";
-import { ArrowLeft, Heart, MessageCircle, Repeat2, Bookmark, Share, MoreHorizontal } from "lucide-react";
+import { ArrowLeft, MessageCircle, Repeat2, Bookmark, Share, MoreHorizontal } from "lucide-react";
 import { timeAgo, containsArabic } from "@/lib/utils";
 import { PostImages } from "../../post-images";
 import { PostVideo } from "../../post-video";
 import type { PostVideo as PostVideoData } from "@groupss/shared/media";
-import { toggleLikePost, votePoll } from "@/lib/api/browser";
+import { votePoll } from "@/lib/api/browser";
+import { useLikeRequests } from "@/lib/use-like-requests";
 import { createComment } from "@/lib/api/browser";
 import { CommentList } from "./comment-list";
 import Link from "next/link";
@@ -20,6 +21,8 @@ import {
   type PollResults,
 } from "@groupss/shared/poll";
 import { useRealtimeEvents } from "@/components/realtime-provider";
+import { LikeButton } from "@/components/like-button";
+import { AnimatedCount, canAnimate } from "@/components/animated-count";
 
 type Comment = {
   id: string;
@@ -78,6 +81,8 @@ export function PostPageClient({
   currentUserName,
   currentUserHandle,
   currentUserImage,
+  highlightCommentId = null,
+  highlightThreadId = null,
 }: {
   groupId: string;
   post: Post;
@@ -86,9 +91,20 @@ export function PostPageClient({
   currentUserName: string | null;
   currentUserHandle: string | null;
   currentUserImage: string | null;
+  highlightCommentId?: string | null;
+  highlightThreadId?: string | null;
 }) {
   const [liked, setLiked] = useState(post.hasLiked);
   const [likeCount, setLikeCount] = useState(post.likeCount);
+  const likedRef = useRef(liked);
+  likedRef.current = liked;
+  const likeRequests = useLikeRequests();
+  // When the user last clicked the heart: rolls the like count in the stats
+  // row. Counts that arrive live from other people just update.
+  const [likeRollKey, setLikeRollKey] = useState(0);
+  // Keeps the stats row up while "1 like" rolls away on an unlike, when the
+  // row would otherwise disappear at once (no likes and no replies left).
+  const [likeRollingOut, setLikeRollingOut] = useState(false);
   const [poll, setPoll] = useState(post.poll);
   const [commentsList, setCommentsList] = useState(initialComments);
   const [newRepliesMap, setNewRepliesMap] = useState<Record<string, Comment[]>>({});
@@ -102,21 +118,38 @@ export function PostPageClient({
     useCallback(
       (event) => {
         if (event.kind === "post-like" && event.postId === post.id) {
-          setLikeCount(event.likeCount);
+          // The viewer's own clicks are still being answered, and this may be
+          // one of them coming back late: applying it would undo a newer
+          // click. The last answer brings in everyone's likes instead.
+          if (!likeRequests.isPending(post.id)) setLikeCount(event.likeCount);
           return;
         }
         if (event.kind === "poll-vote" && event.postId === post.id) {
           setPoll((prev) => (prev ? applyPollCounts(prev, event.counts) : prev));
         }
       },
-      [post.id],
+      [post.id, likeRequests],
     ),
   );
 
   const handleLike = () => {
     setLiked((prev) => !prev);
     setLikeCount((prev) => (liked ? prev - 1 : prev + 1));
-    toggleLikePost(post.id);
+    setLikeRollKey(performance.now());
+    if (liked && likeCount === 1 && canAnimate()) setLikeRollingOut(true);
+    likeRequests.toggle(post.id, {
+      // Undo this one click. Toggles commute, so this is right even when
+      // other clicks are still waiting.
+      onFailed: () => {
+        const wasLiked = likedRef.current;
+        setLiked(!wasLiked);
+        setLikeCount((count) => (wasLiked ? count - 1 : count + 1));
+      },
+      onSettled: (result) => {
+        setLiked(result.liked);
+        setLikeCount(result.likeCount);
+      },
+    });
   };
 
   const handleVote = (optionId: string) => {
@@ -173,7 +206,7 @@ export function PostPageClient({
         ),
       );
     } else {
-      setCommentsList((prev) => [optimistic, ...prev]);
+      setCommentsList((prev) => [...prev, optimistic]);
     }
 
     setCommentText("");
@@ -197,13 +230,44 @@ export function PostPageClient({
     });
   };
 
+  const handleCommentDeleted = (deleted: Comment) => {
+    const parentId = deleted.parentId;
+    if (parentId) {
+      setNewRepliesMap((prev) =>
+        prev[parentId]
+          ? {
+              ...prev,
+              [parentId]: prev[parentId].filter((r) => r.id !== deleted.id),
+            }
+          : prev,
+      );
+      setCommentsList((prev) =>
+        prev.map((c) =>
+          c.id === parentId
+            ? { ...c, replyCount: Math.max(0, c.replyCount - 1) }
+            : c,
+        ),
+      );
+      return;
+    }
+
+    // A top-level comment takes its replies with it.
+    setCommentsList((prev) => prev.filter((c) => c.id !== deleted.id));
+    setNewRepliesMap((prev) => {
+      if (!prev[deleted.id]) return prev;
+      const { [deleted.id]: _gone, ...rest } = prev;
+      return rest;
+    });
+    if (replyingTo?.id === deleted.id) setReplyingTo(null);
+  };
+
   const handleReply = (commentId: string, userName: string) => {
     setReplyingTo({ id: commentId, userName });
     inputRef.current?.focus();
   };
 
   return (
-    <main className="mx-auto max-w-2xl pb-20">
+    <main className="mx-auto max-w-2xl pb-[calc(9rem+env(safe-area-inset-bottom))] md:pb-20">
       {/* Header */}
       <div className="sticky top-0 z-10 flex items-center gap-4 border-b bg-background/80 px-4 py-3 backdrop-blur-sm">
         <Link
@@ -338,7 +402,7 @@ export function PostPageClient({
       </div>
 
       {/* Stats row */}
-      {(likeCount > 0 || commentsList.length > 0) && (
+      {(likeCount > 0 || commentsList.length > 0 || likeRollingOut) && (
         <div className="flex items-center gap-4 border-b px-4 py-3">
           {commentsList.length > 0 && (
             <span className="text-sm">
@@ -348,43 +412,50 @@ export function PostPageClient({
               </span>
             </span>
           )}
-          {likeCount > 0 && (
-            <span className="text-sm">
-              <span className="font-bold">{likeCount}</span>{" "}
-              <span className="text-muted-foreground">
-                {likeCount === 1 ? "like" : "likes"}
-              </span>
-            </span>
-          )}
+          <AnimatedCount
+            value={likeCount}
+            rollKey={likeRollKey}
+            onRollEnd={() => setLikeRollingOut(false)}
+            className="text-sm"
+            render={(count) => (
+              <>
+                <span className="font-bold">{count}</span>{" "}
+                <span className="text-muted-foreground">
+                  {count === 1 ? "like" : "likes"}
+                </span>
+              </>
+            )}
+          />
         </div>
       )}
 
       {/* Action bar */}
       <div className="flex items-center justify-around border-b px-4 py-2">
         <button
-          className="rounded-full p-2 text-muted-foreground transition hover:bg-blue-500/10 hover:text-blue-500"
+          className="rounded-full p-2 text-muted-foreground"
           onClick={() => inputRef.current?.focus()}
         >
           <MessageCircle className="size-5" />
         </button>
-        <button className="rounded-full p-2 text-muted-foreground transition hover:bg-green-500/10 hover:text-green-500">
+        <button className="rounded-full p-2 text-muted-foreground">
           <Repeat2 className="size-5" />
         </button>
-        <button
-          onClick={handleLike}
-          className={`rounded-full p-2 transition hover:bg-red-500/10 hover:text-red-500 ${
-            liked ? "text-red-500" : "text-muted-foreground"
-          }`}
-        >
-          <Heart className={`size-5 ${liked ? "fill-red-500" : ""}`} />
-        </button>
-        <button className="rounded-full p-2 text-muted-foreground transition hover:bg-blue-500/10 hover:text-blue-500">
+        <LikeButton
+          liked={liked}
+          count={likeCount}
+          onToggle={handleLike}
+          showCount={false}
+          iconClassName="size-5"
+          className={`rounded-full p-2 ${liked ? "" : "text-muted-foreground"}`}
+        />
+        <button className="rounded-full p-2 text-muted-foreground">
           <Share className="size-5" />
         </button>
       </div>
 
-      {/* Reply input */}
-      <div className="flex items-start gap-3 border-b px-4 py-3">
+      {/* Reply input: pinned above the bottom nav on mobile (whose bar is
+          3rem tall plus the safe area), back in flow under the post from md up. */}
+      <div className="fixed inset-x-0 bottom-[calc(3rem+env(safe-area-inset-bottom))] z-40 flex items-start gap-3 border-t bg-background px-4 py-3 md:static md:z-auto md:border-t-0 md:border-b">
         {currentUserImage ? (
           <img
             src={currentUserImage}
@@ -440,7 +511,10 @@ export function PostPageClient({
             comments={commentsList}
             currentUserId={currentUserId}
             onReply={handleReply}
+            onDeleted={handleCommentDeleted}
             newRepliesMap={newRepliesMap}
+            highlightCommentId={highlightCommentId}
+            highlightThreadId={highlightThreadId}
           />
         </div>
       )}

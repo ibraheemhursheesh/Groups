@@ -8,8 +8,19 @@ import {
   DialogPortal,
 } from "@/components/ui/dialog";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-export function PostImages({ images }: { images: string[] }) {
+/**
+ * `className` styles the frame: a border radius set there also rounds a single
+ * image, which can be narrower than the frame.
+ */
+export function PostImages({
+  images,
+  className,
+}: {
+  images: string[];
+  className?: string;
+}) {
   const [carouselIndex, setCarouselIndex] = useState<number | null>(null);
 
   if (images.length === 0) return null;
@@ -36,7 +47,7 @@ export function PostImages({ images }: { images: string[] }) {
     <>
       {cols === 1 ? (
         <div
-          className="w-full cursor-pointer flex justify-center"
+          className={cn("w-full cursor-pointer flex justify-center rounded-sm", className)}
           onClick={() => openCarousel(0)}
         >
           <Image
@@ -44,13 +55,13 @@ export function PostImages({ images }: { images: string[] }) {
             alt=""
             width={800}
             height={600}
-            className="max-w-full max-h-[600px] w-auto h-auto rounded-sm"
+            className="max-w-full max-h-[600px] w-auto h-auto rounded-[inherit]"
             sizes="(max-width: 768px) 100vw, 700px"
           />
         </div>
       ) : (
         <div
-          className="grid gap-0.5 w-full"
+          className={cn("grid gap-0.5 w-full overflow-hidden", className)}
           style={{
             gridTemplateColumns: `repeat(${cols}, 1fr)`,
             gridTemplateRows: `repeat(${rows}, auto)`,

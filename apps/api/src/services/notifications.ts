@@ -1,14 +1,24 @@
-import { and, count, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
-import { notificationActors, notifications, posts, user } from "@groupss/db/schema";
+import { and, count, desc, eq, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import {
+  comments,
+  notificationActors,
+  notifications,
+  posts,
+  user,
+} from "@groupss/db/schema";
 import type {
   NotificationFeed,
   NotificationItem,
 } from "@groupss/shared/api-types";
-import { describePostLike, MAX_NAMED_ACTORS } from "@groupss/shared/notifications-format";
+import {
+  describePostComment,
+  describePostLike,
+  MAX_NAMED_ACTORS,
+} from "@groupss/shared/notifications-format";
 import { userTopic } from "@groupss/shared/realtime";
 import { db } from "../db";
 import type { Viewer } from "../http";
-import { POST_LIKE } from "../lib/notifications";
+import { POST_COMMENT, POST_LIKE } from "../lib/notifications";
 import { publish } from "../realtime/bus";
 
 const FEED_LIMIT = 20;
@@ -86,12 +96,41 @@ export async function getNotifications(
       .where(inArray(notificationActors.notificationId, groupIds)),
   );
 
-  const actorRows = await db
-    .with(ranked)
-    .select()
-    .from(ranked)
-    .where(lte(ranked.rank, sql`${MAX_NAMED_ACTORS}`))
-    .orderBy(ranked.notificationId, ranked.rank);
+  // A comment notification points at the newest comment on its post. Every
+  // commenter other than the author is an actor in the group, so "newest
+  // comment not by the author" is the newest comment the group is about.
+  const commentedPostIds = groups
+    .filter((g) => g.type === POST_COMMENT)
+    .map((g) => g.targetId);
+
+  const [actorRows, latestComments] = await Promise.all([
+    db
+      .with(ranked)
+      .select()
+      .from(ranked)
+      .where(lte(ranked.rank, sql`${MAX_NAMED_ACTORS}`))
+      .orderBy(ranked.notificationId, ranked.rank),
+    commentedPostIds.length > 0
+      ? db
+          .selectDistinctOn([comments.postId], {
+            postId: comments.postId,
+            id: comments.id,
+            parentId: comments.parentId,
+          })
+          .from(comments)
+          .where(
+            and(
+              inArray(comments.postId, commentedPostIds),
+              ne(comments.userId, recipientId),
+            ),
+          )
+          .orderBy(comments.postId, desc(comments.createdAt))
+      : [],
+  ]);
+
+  const latestCommentByPost = new Map(
+    latestComments.map((c) => [c.postId, c]),
+  );
 
   const actorsByGroup = new Map<
     string,
@@ -116,8 +155,15 @@ export async function getNotifications(
     const text =
       group.type === POST_LIKE
         ? describePostLike(actors.names, actors.total)
-        : "";
+        : group.type === POST_COMMENT
+          ? describePostComment(actors.names, actors.total)
+          : "";
     if (!text) continue;
+
+    const comment =
+      group.type === POST_COMMENT
+        ? latestCommentByPost.get(group.targetId)
+        : undefined;
 
     items.push({
       id: group.id,
@@ -129,6 +175,8 @@ export async function getNotifications(
         group.postContent.length > PREVIEW_LENGTH
           ? `${group.postContent.slice(0, PREVIEW_LENGTH).trimEnd()}…`
           : group.postContent,
+      commentId: comment?.id ?? null,
+      commentParentId: comment?.parentId ?? null,
       actorImages: actors.images,
       actorCount: actors.total,
       read: group.readAt !== null,

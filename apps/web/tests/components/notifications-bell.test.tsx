@@ -59,6 +59,8 @@ function aggregatedLike(
     postId: "post-1",
     groupId: "group-1",
     postPreview: "Shipping the new feed today",
+    commentId: null,
+    commentParentId: null,
     actorImages: [null, null],
     actorCount: 5,
     read: false,
@@ -148,6 +150,55 @@ describe("NotificationsBell", () => {
 
     const link = await screen.findByRole("menuitem");
     expect(link.getAttribute("href")).toBe("/groups/group-1/post/post-1");
+  });
+
+  it("links a comment notification to the newest comment", async () => {
+    mocks.getNotifications.mockResolvedValue(
+      feed(
+        [
+          aggregatedLike({
+            type: "post_comment",
+            text: "Person B commented on your post",
+            commentId: "comment-9",
+          }),
+        ],
+        1,
+      ),
+    );
+
+    render(<NotificationsBell />);
+    await screen.findByText("1");
+    openMenu();
+
+    const link = await screen.findByRole("menuitem");
+    expect(link.getAttribute("href")).toBe(
+      "/groups/group-1/post/post-1?comment=comment-9",
+    );
+  });
+
+  it("names the thread when the newest comment is a reply", async () => {
+    mocks.getNotifications.mockResolvedValue(
+      feed(
+        [
+          aggregatedLike({
+            type: "post_comment",
+            text: "Person B commented on your post",
+            commentId: "reply-3",
+            commentParentId: "comment-1",
+          }),
+        ],
+        1,
+      ),
+    );
+
+    render(<NotificationsBell />);
+    await screen.findByText("1");
+    openMenu();
+
+    const link = await screen.findByRole("menuitem");
+    expect(link.getAttribute("href")).toBe(
+      "/groups/group-1/post/post-1?comment=reply-3&thread=comment-1",
+    );
   });
 
   it("shows a preview of the post that was liked", async () => {

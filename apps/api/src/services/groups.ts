@@ -1,5 +1,6 @@
-import { and, count, desc, eq, inArray, like, lt } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, like, lt } from "drizzle-orm";
 import {
+  comments,
   joinRequests,
   likes,
   member as memberTable,
@@ -292,10 +293,24 @@ export async function getApprovedPosts(
           )
       : [];
 
+  // Top-level comments only, the way the post page counts them, so the two
+  // pages agree.
+  const commentCounts =
+    postIds.length > 0
+      ? await db
+          .select({ postId: comments.postId, count: count() })
+          .from(comments)
+          .where(and(inArray(comments.postId, postIds), isNull(comments.parentId)))
+          .groupBy(comments.postId)
+      : [];
+
   const likeCountMap = new Map(
     likeCounts.map((l) => [l.postId, Number(l.count)]),
   );
   const userLikeSet = new Set(userLikes.map((l) => l.postId));
+  const commentCountMap = new Map(
+    commentCounts.map((c) => [c.postId, Number(c.count)]),
+  );
 
   const pollResults = await loadPollResults(items, viewer.id);
 
@@ -311,6 +326,7 @@ export async function getApprovedPosts(
       poll: pollResults.get(p.id) ?? null,
       likeCount: likeCountMap.get(p.id) ?? 0,
       hasLiked: userLikeSet.has(p.id),
+      commentCount: commentCountMap.get(p.id) ?? 0,
       origContent: orig?.content ?? null,
       origImages: orig ? parseImages(orig.images) : null,
       origVideos: orig ? parseVideos(orig.videos) : null,
@@ -1112,6 +1128,17 @@ export async function toggleLikePost(
 
   const likeCount = await getLikeCount(postId);
 
+  // Broadcast straight after reading the total. Doing the notification work
+  // first let an older total from an overlapping toggle go out after a newer
+  // one, leaving every viewer on a stale count until the next like.
+  publish(groupTopic(post.groupId), {
+    kind: "post-like",
+    postId,
+    groupId: post.groupId,
+    likeCount,
+    actorId: userId,
+  });
+
   // The like itself is already durable. Notification bookkeeping is secondary,
   // so a failure here must not turn a successful like into an error for the
   // person who clicked.
@@ -1122,14 +1149,6 @@ export async function toggleLikePost(
   } catch (error) {
     console.error("failed to update like notification", error);
   }
-
-  publish(groupTopic(post.groupId), {
-    kind: "post-like",
-    postId,
-    groupId: post.groupId,
-    likeCount,
-    actorId: userId,
-  });
 
   return { liked, likeCount };
 }

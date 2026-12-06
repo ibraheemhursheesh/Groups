@@ -41,6 +41,7 @@ function post(overrides: Partial<Post> = {}): Post {
     poll: null,
     likeCount: 4,
     hasLiked: false,
+    commentCount: 0,
     originalPostId: null,
     origContent: null,
     origImages: null,
@@ -84,8 +85,28 @@ const pushLike = (overrides: Partial<Extract<RealtimeEvent, { kind: "post-like" 
 /* The like button is the only one carrying the count as its text. */
 const likeCountOf = (postContent: string) => {
   const card = screen.getByText(postContent).closest("div[data-index]");
-  return card?.querySelector("button span")?.textContent ?? null;
+  return card?.querySelector("button[aria-pressed]")?.textContent ?? null;
 };
+
+
+const heart = () => document.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+const click = () =>
+  act(() => {
+    heart().click();
+  });
+/* Lets queued requests start and settled answers land. */
+const flush = () => act(async () => {});
+
+/** A toggle request the test answers by hand. */
+function deferred() {
+  let resolve!: (value: { liked: boolean; likeCount: number }) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<{ liked: boolean; likeCount: number }>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 beforeEach(() => {
   mocks.handlers = [];
@@ -153,20 +174,112 @@ describe("PostList realtime like counts", () => {
     expect(screen.getByText("5")).toBeTruthy();
   });
 
-  it("reconciles an optimistic click with the count the server reports", () => {
+  it("reconciles an optimistic click with the count the server reports", async () => {
+    // Someone else got in first, so the real total is higher.
+    mocks.toggleLikePost.mockResolvedValue({ liked: true, likeCount: 6 });
     renderList([post({ likeCount: 4 })]);
 
-    const likeButton = screen.getByText("4").closest("button")!;
-    act(() => {
-      likeButton.click();
-    });
+    click();
     // Optimistic: the click alone bumps it.
-    expect(screen.getByText("5")).toBeTruthy();
+    expect(heart().textContent).toBe("5");
 
-    // The event for that same like carries the real total, which happens to be
-    // higher because someone else got in first.
-    pushLike({ likeCount: 6, actorId: "viewer-1" });
+    await flush();
+    expect(heart().textContent).toBe("6");
+    expect(heart().getAttribute("aria-pressed")).toBe("true");
+  });
+});
 
-    expect(screen.getByText("6")).toBeTruthy();
+describe("PostList comment counts", () => {
+  it("shows how many comments a post has beside the comment icon", () => {
+    renderList([post({ commentCount: 2 })]);
+    const comments = screen.getByRole("button", { name: "Comments (2)" });
+    expect(comments.textContent).toBe("2");
+  });
+
+  it("shows no number when nobody has commented", () => {
+    renderList([post({ commentCount: 0 })]);
+    expect(screen.getByRole("button", { name: "Comments (0)" }).textContent).toBe("");
+  });
+});
+
+describe("PostList like clicks in quick succession", () => {
+  /* Like then unlike before the server answers: the broadcasts of both clicks
+     land afterwards, and applying them made the count bounce 4 → 5 → 4 → 5 → 4. */
+  it("ignores the viewer's own late broadcasts while clicks are in flight", async () => {
+    const first = deferred();
+    const second = deferred();
+    mocks.toggleLikePost.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    renderList([post({ likeCount: 4 })]);
+
+    click();
+    click();
+    expect(heart().textContent).toBe("4");
+
+    pushLike({ likeCount: 5, actorId: "viewer-1" }); // the first click, coming back
+    expect(heart().textContent).toBe("4");
+
+    await act(async () => first.resolve({ liked: true, likeCount: 5 }));
+    expect(heart().textContent).toBe("4");
+
+    pushLike({ likeCount: 4, actorId: "viewer-1" });
+    await act(async () => second.resolve({ liked: false, likeCount: 4 }));
+    expect(heart().textContent).toBe("4");
+    expect(heart().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  /* One at a time, so answers come back in the order the server applied them
+     and the last one is the current state. */
+  it("sends a post's toggles one at a time", async () => {
+    const first = deferred();
+    mocks.toggleLikePost
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ liked: false, likeCount: 4 });
+    renderList([post({ likeCount: 4 })]);
+
+    click();
+    click();
+    await flush();
+    expect(mocks.toggleLikePost).toHaveBeenCalledTimes(1);
+
+    await act(async () => first.resolve({ liked: true, likeCount: 5 }));
+    await flush();
+    expect(mocks.toggleLikePost).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes likes from other people from the last answer", async () => {
+    const first = deferred();
+    mocks.toggleLikePost.mockReturnValueOnce(first.promise);
+    renderList([post({ likeCount: 4 })]);
+
+    click();
+    pushLike({ likeCount: 6, actorId: "someone-else" }); // arrives mid-flight
+    expect(heart().textContent).toBe("5");
+
+    // The answer already counts the other person's like.
+    await act(async () => first.resolve({ liked: true, likeCount: 7 }));
+    expect(heart().textContent).toBe("7");
+  });
+
+  it("applies broadcasts again once every click is answered", async () => {
+    mocks.toggleLikePost.mockResolvedValue({ liked: true, likeCount: 5 });
+    renderList([post({ likeCount: 4 })]);
+
+    click();
+    await flush();
+    pushLike({ likeCount: 8, actorId: "someone-else" });
+
+    expect(heart().textContent).toBe("8");
+  });
+
+  it("undoes a click whose request fails", async () => {
+    mocks.toggleLikePost.mockRejectedValue(new Error("offline"));
+    renderList([post({ likeCount: 4 })]);
+
+    click();
+    expect(heart().textContent).toBe("5");
+
+    await flush();
+    expect(heart().textContent).toBe("4");
+    expect(heart().getAttribute("aria-pressed")).toBe("false");
   });
 });

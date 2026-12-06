@@ -54,6 +54,7 @@ function post(overrides: Partial<Post> = {}): Post {
     poll: pollOf({ a: 1, b: 1 }),
     likeCount: 0,
     hasLiked: false,
+    commentCount: 0,
     originalPostId: null,
     origContent: null,
     origImages: null,

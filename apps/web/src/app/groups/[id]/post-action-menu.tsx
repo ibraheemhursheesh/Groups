@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Drawer } from "vaul";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +22,8 @@ type PostActionMenuProps = {
   canDelete: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  /** The button that opens the menu, in place of the default "⋯" ghost button. */
+  trigger?: ReactElement;
 };
 
 /**
@@ -37,6 +39,11 @@ export function PostActionMenu({
   canDelete,
   onEdit,
   onDelete,
+  trigger = (
+    <Button variant="ghost" size="xs">
+      <MoreHorizontal className="size-4" />
+    </Button>
+  ),
 }: PostActionMenuProps) {
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
@@ -58,12 +65,6 @@ export function PostActionMenu({
       setOpen(false);
     }, 1000);
   };
-
-  const trigger = (
-    <Button variant="ghost" size="xs">
-      <MoreHorizontal className="size-4" />
-    </Button>
-  );
 
   if (isMobile) {
     return (

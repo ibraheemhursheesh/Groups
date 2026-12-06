@@ -6,7 +6,7 @@ import { ArrowLeft } from "lucide-react";
 import { useSession } from "@/app/lib/auth-client";
 import { useNotifications } from "@/app/lib/use-notifications";
 import { markNotificationsRead } from "@/lib/api/browser";
-import { ActorAvatars } from "@/components/notifications-bell";
+import { ActorAvatars, notificationHref } from "@/components/notifications-bell";
 import { timeAgo, cn } from "@/lib/utils";
 
 /**
@@ -63,7 +63,7 @@ export default function NotificationsPage() {
           {items.map((item) => (
             <li key={item.id}>
               <Link
-                href={`/groups/${item.groupId}/post/${item.postId}`}
+                href={notificationHref(item)}
                 className={cn(
                   "flex items-start gap-3 rounded-lg px-2 py-3 transition hover:bg-accent/50",
                   (!item.read || highlighted.has(item.id)) && "bg-accent/50",

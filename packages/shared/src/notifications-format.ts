@@ -28,3 +28,8 @@ export function describePostLike(names: string[], total: number): string {
   const who = summarizeActors(names, total);
   return who ? `${who} liked your post` : "";
 }
+
+export function describePostComment(names: string[], total: number): string {
+  const who = summarizeActors(names, total);
+  return who ? `${who} commented on your post` : "";
+}
