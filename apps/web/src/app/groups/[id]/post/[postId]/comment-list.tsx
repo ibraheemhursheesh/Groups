@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, MessageCircle, MoreHorizontal } from "lucide-react";
 import { timeAgo, containsArabic } from "@/lib/utils";
 import {
   deleteComment,
@@ -11,6 +11,7 @@ import {
   updateComment,
 } from "@/lib/api/browser";
 import { MentionContent } from "@/components/mention-content";
+import { LikeButton } from "@/components/like-button";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,8 +22,20 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PostActionMenu } from "../../post-action-menu";
+import { PostImages } from "../../post-images";
 
-const AVATAR_SIZE = "size-10";
+/*
+ * Laid out like Bluesky's threaded view. Every row spans the column with 16px
+ * of side padding; a 24px avatar shares a line with the name, and the text and
+ * actions sit beside a 28px gutter under the avatar, so they line up with the
+ * name. A reply's row starts 28px further in, right at its parent avatar's
+ * center: the parent's 2px line runs down that x, and a rounded elbow turns
+ * off it into each reply. Threads are separated by a divider.
+ *
+ * From a row's left edge: the avatar spans 16–40 (center 28), and the line
+ * under it 27–29. A reply row is indented by pl-7 (28px), and its elbow sits at
+ * -1px so the elbow's 2px left border lands on that same 27–29.
+ */
 const HIGHLIGHT_MS = 2000;
 
 /**
@@ -45,15 +58,35 @@ function useArrivalHighlight(active: boolean) {
   return { ref, flashing };
 }
 
-/**
- * The gray box behind a highlighted comment. The negative margin cancels the
- * padding, so the box bleeds past the comment without moving it (the reply
- * thread lines are positioned against this layout).
- */
+/** Tints the full-width row of a highlighted comment, then fades it out. */
 function highlightClass(flashing: boolean) {
-  return `-mx-2 -my-1 rounded-xl px-2 py-1 transition-colors duration-700 ${
+  return `transition-colors duration-700 ${
     flashing ? "bg-muted" : "bg-transparent"
   }`;
+}
+
+/** The parent's line passing straight through a row to the rows below it. */
+function ThreadLine() {
+  return (
+    <div
+      aria-hidden
+      className="absolute inset-y-0 left-[27px] w-0.5 bg-thread-line"
+    />
+  );
+}
+
+/**
+ * The rounded turn off the parent's line into a reply row. It is 16px wide, so
+ * it ends where the row's avatar starts; `heightClass` puts its bottom border
+ * on the vertical center of what it points at.
+ */
+function Elbow({ heightClass }: { heightClass: string }) {
+  return (
+    <div
+      aria-hidden
+      className={`absolute top-0 -left-px w-4 rounded-bl-[8px] border-b-2 border-l-2 border-thread-line ${heightClass}`}
+    />
+  );
 }
 
 type Comment = {
@@ -64,6 +97,7 @@ type Comment = {
   userHandle: string | null;
   userImage: string | null;
   content: string;
+  images: string[];
   parentId: string | null;
   createdAt: Date;
   likeCount: number;
@@ -75,26 +109,26 @@ type Comment = {
 const isOptimistic = (comment: Comment) => comment.id.startsWith("optimistic-");
 
 function CommentAvatar({ comment }: { comment: Comment }) {
+  // The name beside it says who this is, so the image needs no alt text.
   return comment.userImage ? (
     <img
       src={comment.userImage}
-      alt={comment.userName || ""}
-      className={`${AVATAR_SIZE} shrink-0 rounded-full object-cover`}
+      alt=""
+      className="size-6 shrink-0 rounded-full object-cover"
     />
   ) : (
-    <div
-      className={`flex ${AVATAR_SIZE} shrink-0 items-center justify-center rounded-full bg-muted text-xs text-muted-foreground`}
-    >
+    <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] text-muted-foreground">
       {(comment.userName || comment.userId).charAt(0).toUpperCase()}
     </div>
   );
 }
 
 /**
- * Everything right of the avatar, shared by top-level comments and replies: the
- * bubble (or its editor), the Like / Reply row, and the overflow menu. The
- * author gets Edit and Delete there; everyone gets Copy link, which points at
- * this comment the same way a notification does.
+ * A comment's content, shared by top-level comments and replies: the header
+ * (avatar, name, handle, time), then the text (or its editor) and the action
+ * row beside the gutter under the avatar. The overflow menu gives the author
+ * Edit and Delete; everyone gets Copy link, which points at this comment the
+ * same way a notification does.
  */
 function CommentBody({
   comment,
@@ -102,7 +136,7 @@ function CommentBody({
   replyTargetId,
   onReply,
   onDeleted,
-  children,
+  hasRepliesBelow = false,
 }: {
   comment: Comment;
   currentUserId: string;
@@ -110,7 +144,8 @@ function CommentBody({
   replyTargetId: string;
   onReply: (commentId: string, userName: string) => void;
   onDeleted: (comment: Comment) => void;
-  children?: React.ReactNode;
+  /** Run a line down the gutter to the reply rows that follow. */
+  hasRepliesBelow?: boolean;
 }) {
   const pathname = usePathname();
   const [liked, setLiked] = useState(comment.hasLiked);
@@ -138,80 +173,149 @@ function CommentBody({
 
   const linkParams = new URLSearchParams({ comment: comment.id });
   if (comment.parentId) linkParams.set("thread", comment.parentId);
+  const profileHref = comment.userHandle
+    ? `/profile/${comment.userHandle}`
+    : null;
 
   return (
-    <div className="min-w-0 flex-1">
-      {editing ? (
-        <CommentEditor
-          initial={content}
-          onCancel={() => setEditing(false)}
-          onSave={async (text) => {
-            const result = await updateComment(comment.id, text);
-            setContent(result.content);
-            setEditing(false);
-          }}
-        />
-      ) : (
-        <>
-          <div className="rounded-2xl bg-muted/50 px-3 py-2">
-            <div className="flex items-baseline gap-1.5">
-              {comment.userHandle ? (
-                <a
-                  href={`/profile/${comment.userHandle}`}
-                  className="text-xs font-medium hover:underline"
-                >
-                  {displayName}
-                </a>
-              ) : (
-                <span className="text-xs font-medium">{displayName}</span>
-              )}
-              {comment.userHandle && (
-                <span className="text-[11px] text-muted-foreground">
-                  @{comment.userHandle}
-                </span>
-              )}
-            </div>
-            <p
-              dir="auto"
-              className={`text-sm whitespace-pre-wrap${containsArabic(content) ? " font-arabic" : ""}`}
-            >
-              <MentionContent content={content} />
-            </p>
-          </div>
-          <div className="mt-1 flex items-center gap-3 px-2 text-xs text-muted-foreground">
-            <span>{timeAgo(new Date(comment.createdAt))}</span>
-            <button
-              onClick={handleLike}
-              className={`font-medium transition hover:text-red-500 ${liked ? "text-red-500" : ""}`}
-            >
-              {liked ? "Liked" : "Like"}
-              {likeCount > 0 ? ` (${likeCount})` : ""}
-            </button>
-            <button
-              onClick={() => onReply(replyTargetId, displayName)}
-              className="font-medium transition hover:text-foreground"
-            >
-              Reply
-            </button>
-            {/* Nothing to link to, edit or delete until the server has it. */}
-            {!isOptimistic(comment) && (
-              // The menu's button is taller than this row's text; the negative
-              // margin keeps it from growing the row.
-              <span className="-my-1 flex">
-                <PostActionMenu
-                  postUrl={`${pathname}?${linkParams}`}
-                  canEdit={isAuthor}
-                  canDelete={isAuthor}
-                  onEdit={() => setEditing(true)}
-                  onDelete={() => setConfirmingDelete(true)}
-                />
-              </span>
-            )}
-          </div>
-        </>
-      )}
+    <>
+      {/* Avatar, name, handle and time share one line; a long name or handle
+          is cut short before the time is. */}
+      <div className="flex h-6 items-center gap-1 text-[15px] leading-[17px]">
+        {profileHref ? (
+          // The name beside it is the same link, so this one stays out of the
+          // tab order and away from screen readers.
+          <a
+            href={profileHref}
+            aria-hidden
+            tabIndex={-1}
+            className="mr-0.5 shrink-0"
+          >
+            <CommentAvatar comment={comment} />
+          </a>
+        ) : (
+          <span className="mr-0.5 shrink-0">
+            <CommentAvatar comment={comment} />
+          </span>
+        )}
+        <span className="min-w-0 truncate">
+          {profileHref ? (
+            <a href={profileHref} className="font-semibold hover:underline">
+              {displayName}
+            </a>
+          ) : (
+            <span className="font-semibold">{displayName}</span>
+          )}
+          {comment.userHandle && (
+            <span className="text-muted-foreground">
+              {" "}
+              @{comment.userHandle}
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 whitespace-nowrap text-muted-foreground">
+          · {timeAgo(new Date(comment.createdAt))}
+        </span>
+      </div>
 
-      {children}
+      <div className="flex">
+        {/* The gutter under the avatar, carrying the line down to the
+            replies; ml-[11px] centers the 2px line under the 24px avatar. */}
+        <div className="flex w-7 shrink-0 flex-col pt-0.5">
+          {hasRepliesBelow && (
+            <div aria-hidden className="ml-[11px] w-0.5 flex-1 bg-thread-line" />
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1 pl-0.5">
+          {editing ? (
+            <div className="pb-1">
+              <CommentEditor
+                initial={content}
+                allowEmpty={comment.images.length > 0}
+                onCancel={() => setEditing(false)}
+                onSave={async (text) => {
+                  const result = await updateComment(comment.id, text);
+                  setContent(result.content);
+                  setEditing(false);
+                }}
+              />
+            </div>
+          ) : (
+            <>
+              {content && (
+                <p
+                  dir="auto"
+                  className={`mb-0.5 text-[15px] leading-5 whitespace-pre-wrap break-words${containsArabic(content) ? " font-arabic" : ""}`}
+                >
+                  <MentionContent content={content} />
+                </p>
+              )}
+              {comment.images.length > 0 && (
+                <PostImages
+                  images={comment.images}
+                  className={`${content ? "mt-1.5" : "mt-0.5"} mb-1 justify-start rounded-xl`}
+                />
+              )}
+
+              {/* Reply and like take equal slots on the left, the menu sits
+                  alone on the right, as in the feed. The -ml lines the first
+                  icon up with the text above, past the button's padding. */}
+              <div className="-ml-1.5 flex items-center justify-between gap-3 pt-0.5 text-muted-foreground">
+                <div className="flex max-w-80 flex-1 items-center">
+                  <div className="flex-1">
+                    <button
+                      type="button"
+                      onClick={() => onReply(replyTargetId, displayName)}
+                      aria-label={
+                        comment.replyCount > 0
+                          ? `Reply (${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"})`
+                          : "Reply"
+                      }
+                      className="flex items-center gap-1 rounded-full p-[5px] text-[13px] leading-[17px] transition hover:text-foreground"
+                    >
+                      <MessageCircle className="size-[18px]" />
+                      {comment.replyCount > 0 && (
+                        <span className="tabular-nums">
+                          {comment.replyCount}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                  <div className="flex-1">
+                    <LikeButton
+                      liked={liked}
+                      count={likeCount}
+                      onToggle={handleLike}
+                      iconClassName="size-[18px]"
+                      className="rounded-full p-[5px] text-[13px] leading-[17px]"
+                    />
+                  </div>
+                </div>
+                {/* Nothing to link to, edit or delete until the server has it. */}
+                {!isOptimistic(comment) && (
+                  <PostActionMenu
+                    postUrl={`${pathname}?${linkParams}`}
+                    canEdit={isAuthor}
+                    canDelete={isAuthor}
+                    onEdit={() => setEditing(true)}
+                    onDelete={() => setConfirmingDelete(true)}
+                    trigger={
+                      <button
+                        type="button"
+                        aria-label="More options"
+                        className="rounded-full p-[5px] transition hover:text-foreground"
+                      >
+                        <MoreHorizontal className="size-[18px]" />
+                      </button>
+                    }
+                  />
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
 
       {isAuthor && (
         <DeleteCommentDialog
@@ -225,7 +329,7 @@ function CommentBody({
           }}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -235,10 +339,13 @@ function CommentBody({
  */
 function CommentEditor({
   initial,
+  allowEmpty = false,
   onSave,
   onCancel,
 }: {
   initial: string;
+  /** The comment has images, so it can stand without text. */
+  allowEmpty?: boolean;
   onSave: (text: string) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -255,7 +362,7 @@ function CommentEditor({
   }, []);
 
   const trimmed = text.trim();
-  const canSave = !saving && trimmed.length > 0;
+  const canSave = !saving && (allowEmpty || trimmed.length > 0);
 
   const save = async () => {
     if (!canSave) return;
@@ -291,7 +398,7 @@ function CommentEditor({
           }
         }}
         rows={1}
-        className={`field-sizing-content min-h-10 w-full resize-none rounded-2xl border bg-transparent px-3 py-2 text-sm outline-none transition focus:border-primary focus:ring-1 focus:ring-primary${containsArabic(text) ? " font-arabic" : ""}`}
+        className={`field-sizing-content min-h-10 w-full resize-none rounded-2xl border bg-transparent px-3 py-2 text-[15px] leading-5 outline-none transition focus:border-primary focus:ring-1 focus:ring-primary${containsArabic(text) ? " font-arabic" : ""}`}
       />
       <div className="mt-1 flex items-center gap-3 px-2 text-xs">
         <button
@@ -384,31 +491,41 @@ function DeleteCommentDialog({
   );
 }
 
-function CommentItem({
+/**
+ * A reply, one step in from its parent. The parent's line runs on past it when
+ * more replies follow, and an elbow off that line points at its avatar.
+ */
+function ReplyRow({
   comment,
   currentUserId,
   onReply,
   onDeleted,
+  isLast,
   highlighted = false,
 }: {
   comment: Comment;
   currentUserId: string;
   onReply: (commentId: string, userName: string) => void;
   onDeleted: (comment: Comment) => void;
+  isLast: boolean;
   highlighted?: boolean;
 }) {
   const { ref, flashing } = useArrivalHighlight(highlighted);
 
   return (
-    <div ref={ref} className={`flex gap-2.5 ${highlightClass(flashing)}`}>
-      <CommentAvatar comment={comment} />
-      <CommentBody
-        comment={comment}
-        currentUserId={currentUserId}
-        replyTargetId={comment.parentId || comment.id}
-        onReply={onReply}
-        onDeleted={onDeleted}
-      />
+    <div ref={ref} className={`relative pl-7 ${highlightClass(flashing)}`}>
+      {!isLast && <ThreadLine />}
+      <div className="relative px-4 py-2">
+        {/* 8px of padding plus half the 24px avatar puts its center at 20. */}
+        <Elbow heightClass="h-[21px]" />
+        <CommentBody
+          comment={comment}
+          currentUserId={currentUserId}
+          replyTargetId={comment.parentId || comment.id}
+          onReply={onReply}
+          onDeleted={onDeleted}
+        />
+      </div>
     </div>
   );
 }
@@ -496,61 +613,65 @@ function CommentWithReplies({
   };
 
   const repliesVisible = showReplies && mergedReplies.length > 0;
+  const hasToggle = comment.replyCount > 0;
+  // Anything hanging off this comment: the toggle row and/or the replies.
+  const hasRowsBelow = hasToggle || repliesVisible;
 
   return (
     <div>
-      <div ref={ref} className={`flex gap-2.5 ${highlightClass(flashing)}`}>
-        <div className="flex shrink-0 flex-col items-center">
-          <CommentAvatar comment={comment} />
-          {repliesVisible && (
-            <div className="mt-1 w-0.5 flex-1 bg-thread-line" />
-          )}
-        </div>
-
+      <div
+        ref={ref}
+        className={`px-4 pt-2.5 ${hasRowsBelow ? "" : "pb-2"} ${highlightClass(flashing)}`}
+      >
         <CommentBody
           comment={comment}
           currentUserId={currentUserId}
           replyTargetId={comment.id}
           onReply={onReply}
           onDeleted={onDeleted}
-        >
-          {comment.replyCount > 0 && (
+          hasRepliesBelow={hasRowsBelow}
+        />
+      </div>
+
+      {/* Show / hide sits first in the thread, off the same line as the
+          replies, so it stays put when they open below it. */}
+      {hasToggle && (
+        <div className={`relative pl-7 ${repliesVisible ? "" : "pb-2"}`}>
+          {repliesVisible && <ThreadLine />}
+          <div className="relative py-1 pl-5">
+            {/* 4px of padding plus half the 20px line of text: center at 14. */}
+            <Elbow heightClass="h-[15px]" />
             <button
+              type="button"
               onClick={handleToggleReplies}
               disabled={loadingReplies}
-              className="mt-1 flex items-center gap-1 px-2 text-xs font-medium text-primary transition hover:underline"
+              aria-expanded={showReplies}
+              className="flex items-center gap-1 text-sm leading-5 text-muted-foreground transition hover:text-foreground hover:underline"
             >
-              <ChevronDown
-                className={`size-3 transition ${showReplies ? "rotate-180" : ""}`}
-              />
               {loadingReplies
                 ? "Loading..."
                 : showReplies
                   ? "Hide replies"
                   : `Show ${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"}`}
+              <ChevronDown
+                className={`size-3.5 transition ${showReplies ? "rotate-180" : ""}`}
+              />
             </button>
-          )}
-        </CommentBody>
-      </div>
+          </div>
+        </div>
+      )}
+
       {repliesVisible &&
         mergedReplies.map((reply, i) => (
-          // Geometry: avatar is 40px with a 10px gap, so the line sits at
-          // x=19–21 (avatar center) and replies start at x=50. With pt-3 the
-          // reply avatar center is at y=32; the 33px elbow puts its 2px bottom
-          // border at y=31–33.
-          <div key={reply.id} className="relative pt-3 pl-[50px]">
-            {i < mergedReplies.length - 1 && (
-              <div className="absolute top-0 bottom-0 left-[19px] w-0.5 bg-thread-line" />
-            )}
-            <div className="absolute top-0 left-[19px] h-[33px] w-[31px] rounded-bl-[16px] border-b-2 border-l-2 border-thread-line" />
-            <CommentItem
-              comment={reply}
-              currentUserId={currentUserId}
-              onReply={onReply}
-              onDeleted={handleReplyDeleted}
-              highlighted={reply.id === highlightCommentId}
-            />
-          </div>
+          <ReplyRow
+            key={reply.id}
+            comment={reply}
+            currentUserId={currentUserId}
+            onReply={onReply}
+            onDeleted={handleReplyDeleted}
+            isLast={i === mergedReplies.length - 1}
+            highlighted={reply.id === highlightCommentId}
+          />
         ))}
     </div>
   );
@@ -575,7 +696,7 @@ export function CommentList({
   highlightThreadId?: string | null;
 }) {
   return (
-    <div className="space-y-4">
+    <div className="divide-y">
       {comments.map((comment) => (
         <CommentWithReplies
           key={comment.id}

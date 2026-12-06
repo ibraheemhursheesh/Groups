@@ -115,6 +115,19 @@ async function findMembership(headers: Headers, groupId: string, userId: string)
   return memberResult?.members.find((m) => m.userId === userId);
 }
 
+/**
+ * The images on every comment under `postIds`, to remove from Storage when
+ * those posts go: the comments themselves leave with their post by cascade.
+ */
+async function commentImageUrlsForPosts(postIds: string[]): Promise<string[]> {
+  if (postIds.length === 0) return [];
+  const rows = await db
+    .select({ images: comments.images })
+    .from(comments)
+    .where(inArray(comments.postId, postIds));
+  return rows.flatMap((r) => parseImages(r.images));
+}
+
 async function uploadPostImages(
   files: File[],
   pathFor: (file: File, index: number) => string,
@@ -642,11 +655,14 @@ export async function deleteGroup(
   groupId: string,
 ): Promise<void> {
   const groupPosts = await db
-    .select({ images: posts.images })
+    .select({ id: posts.id, images: posts.images })
     .from(posts)
     .where(eq(posts.groupId, groupId));
 
-  const imageUrls = groupPosts.flatMap((p) => parseImages(p.images));
+  const imageUrls = [
+    ...groupPosts.flatMap((p) => parseImages(p.images)),
+    ...(await commentImageUrlsForPosts(groupPosts.map((p) => p.id))),
+  ];
 
   await db.delete(posts).where(eq(posts.groupId, groupId));
   await db.delete(joinRequests).where(eq(joinRequests.groupId, groupId));
@@ -993,8 +1009,9 @@ export async function handlePostApproval(
       .set({ status: "approved", approvedAt: new Date() })
       .where(eq(posts.id, postId));
   } else {
+    const commentImages = await commentImageUrlsForPosts([postId]);
     await db.delete(posts).where(eq(posts.id, postId));
-    await removeStoredFiles(parseImages(post.images));
+    await removeStoredFiles([...parseImages(post.images), ...commentImages]);
   }
 }
 
@@ -1007,13 +1024,14 @@ export async function deletePost(
     .select({ images: posts.images })
     .from(posts)
     .where(and(eq(posts.id, postId), eq(posts.groupId, groupId)));
+  const commentImages = post ? await commentImageUrlsForPosts([postId]) : [];
 
   await db
     .delete(posts)
     .where(and(eq(posts.id, postId), eq(posts.groupId, groupId)));
 
   if (post) {
-    await removeStoredFiles(parseImages(post.images));
+    await removeStoredFiles([...parseImages(post.images), ...commentImages]);
   }
 }
 

@@ -6,6 +6,7 @@ import type {
   LikeResult,
   PostPageData,
 } from "@groupss/shared/api-types";
+import { MAX_COMMENT_IMAGES } from "@groupss/shared/comments";
 import { newId } from "@groupss/shared/id";
 import { parseLinkPreview } from "@groupss/shared/links";
 import { parseVideos } from "@groupss/shared/media";
@@ -18,6 +19,7 @@ import {
 } from "../lib/notifications";
 import { loadPollResults } from "../lib/polls";
 import { parseImages } from "../lib/posts";
+import { extensionOf, removeStoredFiles, uploadPublicFile } from "../lib/storage";
 import { publish } from "../realtime/bus";
 import { getLikeCount } from "./groups";
 
@@ -29,9 +31,21 @@ const commentColumns = {
   userHandle: user.handle,
   userImage: user.image,
   content: comments.content,
+  images: comments.images,
   parentId: comments.parentId,
   createdAt: comments.createdAt,
 };
+
+type CommentRow = Omit<CommentItem, "images" | "likeCount" | "hasLiked" | "replyCount"> & {
+  images: string | null;
+};
+
+function toCommentItem(
+  row: CommentRow,
+  counts: Pick<CommentItem, "likeCount" | "hasLiked" | "replyCount">,
+): CommentItem {
+  return { ...row, images: parseImages(row.images), ...counts };
+}
 
 /**
  * Everything the post page renders in one round trip: the post with its like
@@ -182,12 +196,13 @@ export async function getComments(
     replyCounts.map((r) => [r.parentId!, Number(r.count)]),
   );
 
-  return topLevel.map((c) => ({
-    ...c,
-    likeCount: likeCountMap.get(c.id) ?? 0,
-    hasLiked: userLikeSet.has(c.id),
-    replyCount: replyCountMap.get(c.id) ?? 0,
-  }));
+  return topLevel.map((c) =>
+    toCommentItem(c, {
+      likeCount: likeCountMap.get(c.id) ?? 0,
+      hasLiked: userLikeSet.has(c.id),
+      replyCount: replyCountMap.get(c.id) ?? 0,
+    }),
+  );
 }
 
 export async function getReplies(
@@ -229,21 +244,37 @@ export async function getReplies(
   );
   const userLikeSet = new Set(userLikes.map((l) => l.commentId));
 
-  return replies.map((r) => ({
-    ...r,
-    likeCount: likeCountMap.get(r.id) ?? 0,
-    hasLiked: userLikeSet.has(r.id),
-    replyCount: 0,
-  }));
+  return replies.map((r) =>
+    toCommentItem(r, {
+      likeCount: likeCountMap.get(r.id) ?? 0,
+      hasLiked: userLikeSet.has(r.id),
+      replyCount: 0,
+    }),
+  );
 }
 
+/**
+ * Writes a comment: text, up to {@link MAX_COMMENT_IMAGES} images, or both.
+ * The images are stored before the row is written, so a comment never points
+ * at a file that isn't there.
+ */
 export async function createComment(
   viewer: Viewer,
   postId: string,
   content: string,
   parentId?: string | null,
+  imageFiles: File[] = [],
 ): Promise<CommentItem> {
-  if (!content.trim()) fail(400, "Comment cannot be empty");
+  const files = imageFiles.filter((f) => f.size > 0);
+  if (!content.trim() && files.length === 0) {
+    fail(400, "Comment cannot be empty");
+  }
+  if (files.length > MAX_COMMENT_IMAGES) {
+    fail(400, `A comment can hold at most ${MAX_COMMENT_IMAGES} images`);
+  }
+  if (files.some((f) => !f.type.startsWith("image/"))) {
+    fail(400, "Only images can be attached to a comment");
+  }
 
   const [post] = await db
     .select({ authorId: posts.userId })
@@ -263,11 +294,27 @@ export async function createComment(
   }
 
   const id = newId();
+  const imageUrls: string[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const url = await uploadPublicFile(
+      `comments/${postId}/${id}_${i}.${extensionOf(file)}`,
+      file,
+    );
+    if (!url) {
+      // Don't post a comment missing some of what was attached.
+      await removeStoredFiles(imageUrls).catch(() => {});
+      fail(502, "Couldn't upload the images. Try again.");
+    }
+    imageUrls.push(url);
+  }
+
   await db.insert(comments).values({
     id,
     postId,
     userId: viewer.id,
     content: content.trim(),
+    images: imageUrls.length > 0 ? JSON.stringify(imageUrls) : null,
     parentId: resolvedParentId,
     createdAt: new Date(),
   });
@@ -290,7 +337,7 @@ export async function createComment(
     console.error("failed to record comment notification", error);
   }
 
-  return { ...inserted, likeCount: 0, hasLiked: false, replyCount: 0 };
+  return toCommentItem(inserted, { likeCount: 0, hasLiked: false, replyCount: 0 });
 }
 
 /** Loads a comment the viewer is about to change, refusing anyone but its author. */
@@ -300,6 +347,7 @@ async function findOwnComment(viewer: Viewer, commentId: string) {
       id: comments.id,
       postId: comments.postId,
       userId: comments.userId,
+      images: comments.images,
     })
     .from(comments)
     .where(eq(comments.id, commentId));
@@ -317,9 +365,12 @@ export async function updateComment(
   content: string,
 ): Promise<EditCommentResult> {
   const text = content.trim();
-  if (!text) fail(400, "Comment cannot be empty");
+  const comment = await findOwnComment(viewer, commentId);
+  // Editing changes only the text, so a comment with images may drop it.
+  if (!text && parseImages(comment.images).length === 0) {
+    fail(400, "Comment cannot be empty");
+  }
 
-  await findOwnComment(viewer, commentId);
   await db
     .update(comments)
     .set({ content: text })
@@ -343,10 +394,16 @@ export async function deleteComment(
   const removed = await db
     .delete(comments)
     .where(or(eq(comments.id, commentId), eq(comments.parentId, commentId)))
-    .returning({ userId: comments.userId });
+    .returning({ userId: comments.userId, images: comments.images });
 
-  // The comments are already gone. Notification bookkeeping is secondary, so a
-  // failure here must not report the delete as failed.
+  // The comments are already gone; their files and the notification
+  // bookkeeping are secondary, so a failure in either must not report the
+  // delete as failed.
+  try {
+    await removeStoredFiles(removed.flatMap((r) => parseImages(r.images)));
+  } catch (error) {
+    console.error("failed to remove comment images", error);
+  }
   try {
     await settleCommentNotifications(
       comment.postId,

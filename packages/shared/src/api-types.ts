@@ -189,6 +189,8 @@ export type CommentItem = {
   userHandle: string | null;
   userImage: string | null;
   content: string;
+  /** Public URLs of the attached images, in order; empty when there are none. */
+  images: string[];
   parentId: string | null;
   createdAt: Date;
   likeCount: number;

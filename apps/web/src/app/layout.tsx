@@ -11,7 +11,6 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AccountSwitcher } from "@/components/account-switcher";
 import { RealtimeProvider } from "@/components/realtime-provider";
-import { NotificationsBell } from "@/components/notifications-bell";
 import { AppShell } from "@/components/app-shell";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from "@vercel/analytics/next";
@@ -70,21 +69,23 @@ export default function RootLayout({
         {/* Mounted here so the one SSE connection is opened once and survives
             every client-side navigation, rather than reconnecting per route. */}
         <RealtimeProvider>
-          {/* Sticky theme toggle, pinned to the top of the viewport on every
-              page and out of the document flow. */}
-          <div className="fixed left-4 top-4 z-50">
-            <ThemeToggle />
+          {/* Theme toggle and account button, pinned to the top of the
+              viewport on every page and out of the document flow. On mobile
+              they sit in opposite corners; from `md` the side nav takes the
+              left edge, so the toggle joins the account button on the right.
+              The strip itself lets clicks through to the page under it.
+              Notifications are in the bottom and side navs. */}
+          <div className="pointer-events-none fixed inset-x-4 top-4 z-50 flex items-center gap-2">
+            <div className="pointer-events-auto md:ml-auto">
+              <ThemeToggle />
+            </div>
+            <div className="pointer-events-auto ml-auto md:ml-0">
+              <AccountSwitcher />
+            </div>
           </div>
           <ThemeProvider>
             <AppShell>{children}</AppShell>
           </ThemeProvider>
-          <div className="fixed right-4 top-4 z-50 flex items-center gap-2">
-            {/* On mobile the bell lives in the bottom nav instead. */}
-            <span className="hidden md:block">
-              <NotificationsBell />
-            </span>
-            <AccountSwitcher />
-          </div>
         </RealtimeProvider>
         <SpeedInsights />
         <Analytics />

@@ -16,9 +16,8 @@ const itemClass = (active: boolean) =>
 
 /**
  * Sticky bottom navigation for mobile (hidden from `md` up). Renders only for a
- * signed-in user, so it never shows on the sign-in screen. Notifications reuse
- * {@link NotificationsBell} so the unread badge, realtime updates, and mark-read
- * behaviour stay in one place — here it just opens upward.
+ * signed-in user, so it never shows on the sign-in screen. From `md` up,
+ * {@link SideNav} takes its place.
  */
 export function BottomNav() {
   const pathname = usePathname();

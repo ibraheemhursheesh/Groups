@@ -10,6 +10,7 @@ import { votePoll } from "@/lib/api/browser";
 import { useLikeRequests } from "@/lib/use-like-requests";
 import { createComment } from "@/lib/api/browser";
 import { CommentList } from "./comment-list";
+import { ReplyComposer } from "./reply-composer";
 import Link from "next/link";
 import { MentionContent } from "@/components/mention-content";
 import { LinkPreviewCard } from "@/components/link-preview-card";
@@ -32,6 +33,7 @@ type Comment = {
   userHandle: string | null;
   userImage: string | null;
   content: string;
+  images: string[];
   parentId: string | null;
   createdAt: Date;
   likeCount: number;
@@ -108,9 +110,8 @@ export function PostPageClient({
   const [poll, setPoll] = useState(post.poll);
   const [commentsList, setCommentsList] = useState(initialComments);
   const [newRepliesMap, setNewRepliesMap] = useState<Record<string, Comment[]>>({});
-  const [commentText, setCommentText] = useState("");
   const [replyingTo, setReplyingTo] = useState<{ id: string; userName: string } | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Live totals for this one post. What is personal — whether *you* liked it,
   // which choice *you* picked — stays local and is never overwritten here.
@@ -166,11 +167,17 @@ export function PostPageClient({
       .catch(() => setPoll(previous));
   };
 
-  const handleSubmitComment = () => {
-    const text = commentText.trim();
-    if (!text) return;
-
-    const parentId = replyingTo?.id || undefined;
+  /**
+   * Shows the comment at once, then saves it. If saving fails the comment is
+   * taken back out and the error rethrown, so the composer can restore the
+   * draft; the reply target comes back with it.
+   */
+  const handleSubmitComment = async (text: string, images: File[]) => {
+    const replyTarget = replyingTo;
+    const parentId = replyTarget?.id || undefined;
+    // The server's copy brings the stored URLs; until then the comment shows
+    // the picked files themselves.
+    const localImageUrls = images.map((file) => URL.createObjectURL(file));
     const optimisticId = `optimistic-${crypto
       .getRandomValues(new Uint8Array(16))
       .reduce(
@@ -188,6 +195,7 @@ export function PostPageClient({
       userHandle: currentUserHandle,
       userImage: currentUserImage,
       content: text,
+      images: localImageUrls,
       parentId: parentId || null,
       createdAt: new Date(),
       likeCount: 0,
@@ -209,10 +217,10 @@ export function PostPageClient({
       setCommentsList((prev) => [...prev, optimistic]);
     }
 
-    setCommentText("");
     setReplyingTo(null);
 
-    createComment(post.id, text, parentId).then((real) => {
+    try {
+      const real = await createComment(post.id, text, parentId, images);
       if (parentId) {
         setNewRepliesMap((prev) => ({
           ...prev,
@@ -227,7 +235,13 @@ export function PostPageClient({
           ),
         );
       }
-    });
+    } catch (error) {
+      handleCommentDeleted(optimistic);
+      setReplyingTo((current) => current ?? replyTarget);
+      throw error;
+    } finally {
+      for (const url of localImageUrls) URL.revokeObjectURL(url);
+    }
   };
 
   const handleCommentDeleted = (deleted: Comment) => {
@@ -453,52 +467,14 @@ export function PostPageClient({
         </button>
       </div>
 
-      {/* Reply input: pinned above the bottom nav on mobile (whose bar is
-          3rem tall plus the safe area), back in flow under the post from md up. */}
-      <div className="fixed inset-x-0 bottom-[calc(3rem+env(safe-area-inset-bottom))] z-40 flex items-start gap-3 border-t bg-background px-4 py-3 md:static md:z-auto md:border-t-0 md:border-b">
-        {currentUserImage ? (
-          <img
-            src={currentUserImage}
-            alt=""
-            className="mt-1 h-8 w-8 shrink-0 rounded-full object-cover"
-          />
-        ) : (
-          <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">
-            {(currentUserName || "U").charAt(0).toUpperCase()}
-          </div>
-        )}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {replyingTo && (
-            <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
-              <span>Replying to <span className="text-primary">@{replyingTo.userName}</span></span>
-              <button
-                onClick={() => setReplyingTo(null)}
-                className="ml-1 font-medium hover:text-foreground"
-              >
-                ✕
-              </button>
-            </div>
-          )}
-          <input
-            ref={inputRef}
-            type="text"
-            value={commentText}
-            onChange={(e) => setCommentText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                handleSubmitComment();
-              }
-            }}
-            placeholder={
-              replyingTo
-                ? `Reply to ${replyingTo.userName}...`
-                : "Write your reply"
-            }
-            className="h-10 w-full rounded-full border bg-transparent px-4 text-sm outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
-          />
-        </div>
-      </div>
+      <ReplyComposer
+        textareaRef={inputRef}
+        currentUserName={currentUserName}
+        currentUserImage={currentUserImage}
+        replyingTo={replyingTo}
+        onCancelReply={() => setReplyingTo(null)}
+        onSubmit={handleSubmitComment}
+      />
 
       {/* Replies */}
       {commentsList.length === 0 ? (
@@ -506,7 +482,9 @@ export function PostPageClient({
           No replies yet.
         </p>
       ) : (
-        <div className="px-4 pt-3">
+        // Rows span the column and pad themselves, so their dividers and
+        // highlights reach the edges.
+        <div>
           <CommentList
             comments={commentsList}
             currentUserId={currentUserId}

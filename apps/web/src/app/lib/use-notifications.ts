@@ -11,9 +11,8 @@ import { useRealtimeEvents } from "@/components/realtime-provider";
  * realtime channel. Read-only: callers that want to clear the badge call
  * {@link markNotificationsRead} themselves and then `refresh`.
  *
- * The desktop {@link NotificationsBell} keeps its own copy of this so its
- * dropdown-specific behaviour stays isolated; this hook backs the mobile
- * bottom-nav badge and the `/notifications` route.
+ * Backs the unread badge in the bottom and side navs, and the
+ * `/notifications` route.
  */
 export function useNotifications() {
   const { data: session } = useSession();

@@ -158,11 +158,25 @@ export function createEndpoints(api: Requester) {
     getPostPage: (postId: string) =>
       orNull(api.get<PostPageData>(`/api/posts/${seg(postId)}`)),
 
-    createComment: (postId: string, content: string, parentId?: string) =>
-      api.send<CommentItem>("POST", `/api/posts/${seg(postId)}/comments`, {
-        content,
-        parentId: parentId ?? null,
-      }),
+    createComment: (
+      postId: string,
+      content: string,
+      parentId?: string,
+      images: File[] = [],
+    ) => {
+      const path = `/api/posts/${seg(postId)}/comments`;
+      if (images.length === 0) {
+        return api.send<CommentItem>("POST", path, {
+          content,
+          parentId: parentId ?? null,
+        });
+      }
+      const form = new FormData();
+      form.set("content", content);
+      if (parentId) form.set("parentId", parentId);
+      for (const image of images) form.append("images", image);
+      return api.send<CommentItem>("POST", path, form);
+    },
 
     getReplies: (parentId: string) =>
       api.get<CommentItem[]>(`/api/comments/${seg(parentId)}/replies`),

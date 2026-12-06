@@ -222,6 +222,9 @@ export const comments = pgTable("comments", {
     .notNull()
     .references(() => user.id, { onDelete: "cascade" }),
   content: t.text("content").notNull(),
+  // Attached images as a JSON array of public URLs, like `posts.images`; null
+  // when there are none. A comment may be images alone, with empty content.
+  images: t.text("images"),
   parentId: t.text("parent_id"),
   createdAt: t
     .timestamp("created_at", { precision: 6, withTimezone: true })
