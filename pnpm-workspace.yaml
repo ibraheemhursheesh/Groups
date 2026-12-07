@@ -4,6 +4,7 @@ packages:
 
 allowBuilds:
   '@sentry/cli': false
+  core-js: false
   esbuild: false
   sharp: false
 overrides:

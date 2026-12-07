@@ -108,6 +108,13 @@ type Comment = {
 /** Not yet saved: the composer shows it before the server answers. */
 const isOptimistic = (comment: Comment) => comment.id.startsWith("optimistic-");
 
+/**
+ * Starts a reply to `commentId`. Its author is who the reply answers (and who
+ * is notified); `threadId` is the top-level comment it will appear under,
+ * which is the comment itself unless it is a reply.
+ */
+type OnReply = (commentId: string, threadId: string, userName: string) => void;
+
 function CommentAvatar({ comment }: { comment: Comment }) {
   // The name beside it says who this is, so the image needs no alt text.
   return comment.userImage ? (
@@ -133,16 +140,16 @@ function CommentAvatar({ comment }: { comment: Comment }) {
 function CommentBody({
   comment,
   currentUserId,
-  replyTargetId,
+  threadId,
   onReply,
   onDeleted,
   hasRepliesBelow = false,
 }: {
   comment: Comment;
   currentUserId: string;
-  /** The top-level comment a reply from here attaches to. */
-  replyTargetId: string;
-  onReply: (commentId: string, userName: string) => void;
+  /** The top-level comment a reply from here appears under. */
+  threadId: string;
+  onReply: OnReply;
   onDeleted: (comment: Comment) => void;
   /** Run a line down the gutter to the reply rows that follow. */
   hasRepliesBelow?: boolean;
@@ -266,7 +273,10 @@ function CommentBody({
                   <div className="flex-1">
                     <button
                       type="button"
-                      onClick={() => onReply(replyTargetId, displayName)}
+                      onClick={() => onReply(comment.id, threadId, displayName)}
+                      // A comment still being saved has no id the server
+                      // knows, so it can't be answered yet.
+                      disabled={isOptimistic(comment)}
                       aria-label={
                         comment.replyCount > 0
                           ? `Reply (${comment.replyCount} ${comment.replyCount === 1 ? "reply" : "replies"})`
@@ -505,7 +515,7 @@ function ReplyRow({
 }: {
   comment: Comment;
   currentUserId: string;
-  onReply: (commentId: string, userName: string) => void;
+  onReply: OnReply;
   onDeleted: (comment: Comment) => void;
   isLast: boolean;
   highlighted?: boolean;
@@ -521,7 +531,7 @@ function ReplyRow({
         <CommentBody
           comment={comment}
           currentUserId={currentUserId}
-          replyTargetId={comment.parentId || comment.id}
+          threadId={comment.parentId || comment.id}
           onReply={onReply}
           onDeleted={onDeleted}
         />
@@ -541,7 +551,7 @@ function CommentWithReplies({
 }: {
   comment: Comment;
   currentUserId: string;
-  onReply: (commentId: string, userName: string) => void;
+  onReply: OnReply;
   onDeleted: (comment: Comment) => void;
   optimisticReplies?: Comment[];
   highlightCommentId?: string | null;
@@ -626,7 +636,7 @@ function CommentWithReplies({
         <CommentBody
           comment={comment}
           currentUserId={currentUserId}
-          replyTargetId={comment.id}
+          threadId={comment.id}
           onReply={onReply}
           onDeleted={onDeleted}
           hasRepliesBelow={hasRowsBelow}
@@ -688,7 +698,7 @@ export function CommentList({
 }: {
   comments: Comment[];
   currentUserId: string;
-  onReply: (commentId: string, userName: string) => void;
+  onReply: OnReply;
   /** Called once the server has deleted a comment or reply. */
   onDeleted: (comment: Comment) => void;
   newRepliesMap?: Record<string, Comment[]>;

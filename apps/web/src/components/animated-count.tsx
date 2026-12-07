@@ -127,7 +127,10 @@ export function AnimatedCount({
 
   return (
     <span className={cn("relative inline-flex tabular-nums", className)}>
-      <span ref={incomingRef}>{value > 0 ? render(value) : null}</span>
+      <span ref={incomingRef}>
+        {/* 555 */}
+        {value > 0 ? render(value) : null}
+      </span>
       {showOutgoing && (
         <span
           key={outgoing.key}

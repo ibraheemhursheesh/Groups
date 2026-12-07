@@ -272,10 +272,10 @@ export const verification = pgTable("verification", {
 
 // A notification is an *aggregation group*, not a single event. All the likes
 // on one post collapse into one row, and the people who did the liking hang off
-// it in `notificationActors`. Reading it only clears the badge; a later like
-// re-opens the same group (marks it unread again and adds the actor), so the
-// author sees one growing "A and B liked your post" line rather than a fresh
-// notification per like — the Facebook behaviour.
+// it in `notificationActors`. A later like re-opens the same group (marks it
+// unseen and unacknowledged again and adds the actor), so the author sees one
+// growing "A and B liked your post" line rather than a fresh notification per
+// like — the Facebook behaviour.
 export const notifications = pgTable(
   "notifications",
   {
@@ -284,8 +284,9 @@ export const notifications = pgTable(
       .text("recipient_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    // "post_like" today. Comments and mentions slot in here without a schema
-    // change, which is why the target is a bare id rather than a post FK.
+    // "post_like" and "post_comment" target a post; "comment_reply" targets the
+    // comment replied to. That mix is why the target is a bare id rather than
+    // a post FK, and why new kinds slot in without a schema change.
     type: t.text("type").notNull(),
     targetId: t.text("target_id").notNull(),
     createdAt: t
@@ -296,7 +297,15 @@ export const notifications = pgTable(
     updatedAt: t
       .timestamp("updated_at", { precision: 6, withTimezone: true })
       .notNull(),
+    // Seen: set when the recipient opens their notifications, which is all it
+    // takes for the badge to stop counting the group.
     readAt: t.timestamp("read_at", { precision: 6, withTimezone: true }),
+    // Acknowledged: set when the recipient clicks this notification. Until
+    // then it keeps its "new" treatment in the list, seen or not.
+    acknowledgedAt: t.timestamp("acknowledged_at", {
+      precision: 6,
+      withTimezone: true,
+    }),
   },
   (table) => [
     // One group per (recipient, type, target) for all time — read or unread.

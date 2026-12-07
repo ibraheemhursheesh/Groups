@@ -1,34 +1,33 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { useSession } from "@/app/lib/auth-client";
 import { useNotifications } from "@/app/lib/use-notifications";
-import { markNotificationsRead } from "@/lib/api/browser";
-import { ActorAvatars, notificationHref } from "@/components/notifications-bell";
+import {
+  ActorAvatars,
+  NewMark,
+  notificationHref,
+} from "@/components/notifications-bell";
 import { timeAgo, cn } from "@/lib/utils";
 
 /**
- * Full-page notifications feed. It's what the mobile bottom nav links to; on
- * desktop the header bell still shows the popup, so nothing links here yet.
- * Opening the page marks everything read (like opening the popup does),
- * freezing the currently-unread rows so they stay highlighted while viewing.
+ * Full-page notifications feed, which the bell in the bottom and side navs
+ * links to. Being here counts as seeing everything, so the badge clears on
+ * arrival, and anything that lands while the page is open is seen as it
+ * arrives. Each row still shows as new until it is clicked.
  */
 export default function NotificationsPage() {
   const { data: session, isPending } = useSession();
   const signedIn = !!session?.user;
 
-  const { items, loaded, refresh } = useNotifications();
-  const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
-  const markedRef = useRef(false);
+  const { items, unreadCount, loaded, markSeen, acknowledge } =
+    useNotifications();
 
   useEffect(() => {
-    if (!loaded || markedRef.current) return;
-    markedRef.current = true;
-    setHighlighted(new Set(items.filter((item) => !item.read).map((i) => i.id)));
-    void markNotificationsRead().then(refresh);
-  }, [loaded, items, refresh]);
+    if (unreadCount > 0) markSeen();
+  }, [unreadCount, markSeen]);
 
   return (
     <main className="mx-auto max-w-xl px-4 pb-12 pt-6">
@@ -64,9 +63,10 @@ export default function NotificationsPage() {
             <li key={item.id}>
               <Link
                 href={notificationHref(item)}
+                onClick={() => acknowledge(item.id)}
                 className={cn(
                   "flex items-start gap-3 rounded-lg px-2 py-3 transition hover:bg-accent/50",
-                  (!item.read || highlighted.has(item.id)) && "bg-accent/50",
+                  !item.acknowledged && "bg-accent/50",
                 )}
               >
                 <ActorAvatars
@@ -84,6 +84,7 @@ export default function NotificationsPage() {
                     {timeAgo(new Date(item.updatedAt))}
                   </span>
                 </span>
+                {!item.acknowledged && <NewMark />}
               </Link>
             </li>
           ))}

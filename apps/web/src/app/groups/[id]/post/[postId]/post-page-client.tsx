@@ -110,7 +110,13 @@ export function PostPageClient({
   const [poll, setPoll] = useState(post.poll);
   const [commentsList, setCommentsList] = useState(initialComments);
   const [newRepliesMap, setNewRepliesMap] = useState<Record<string, Comment[]>>({});
-  const [replyingTo, setReplyingTo] = useState<{ id: string; userName: string } | null>(null);
+  // `id` is the comment being answered (its author gets the notification);
+  // `threadId` is the top-level comment the reply will appear under.
+  const [replyingTo, setReplyingTo] = useState<{
+    id: string;
+    threadId: string;
+    userName: string;
+  } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Live totals for this one post. What is personal — whether *you* liked it,
@@ -174,7 +180,7 @@ export function PostPageClient({
    */
   const handleSubmitComment = async (text: string, images: File[]) => {
     const replyTarget = replyingTo;
-    const parentId = replyTarget?.id || undefined;
+    const parentId = replyTarget?.threadId;
     // The server's copy brings the stored URLs; until then the comment shows
     // the picked files themselves.
     const localImageUrls = images.map((file) => URL.createObjectURL(file));
@@ -220,7 +226,9 @@ export function PostPageClient({
     setReplyingTo(null);
 
     try {
-      const real = await createComment(post.id, text, parentId, images);
+      // The server files a reply-to-a-reply under its thread itself; what it
+      // needs from us is who was answered.
+      const real = await createComment(post.id, text, replyTarget?.id, images);
       if (parentId) {
         setNewRepliesMap((prev) => ({
           ...prev,
@@ -245,6 +253,11 @@ export function PostPageClient({
   };
 
   const handleCommentDeleted = (deleted: Comment) => {
+    // Stop replying to something that is gone, or whose thread is.
+    if (replyingTo?.id === deleted.id || replyingTo?.threadId === deleted.id) {
+      setReplyingTo(null);
+    }
+
     const parentId = deleted.parentId;
     if (parentId) {
       setNewRepliesMap((prev) =>
@@ -272,11 +285,10 @@ export function PostPageClient({
       const { [deleted.id]: _gone, ...rest } = prev;
       return rest;
     });
-    if (replyingTo?.id === deleted.id) setReplyingTo(null);
   };
 
-  const handleReply = (commentId: string, userName: string) => {
-    setReplyingTo({ id: commentId, userName });
+  const handleReply = (commentId: string, threadId: string, userName: string) => {
+    setReplyingTo({ id: commentId, threadId, userName });
     inputRef.current?.focus();
   };
 

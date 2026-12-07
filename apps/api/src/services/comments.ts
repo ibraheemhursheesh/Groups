@@ -14,7 +14,10 @@ import { userTopic } from "@groupss/shared/realtime";
 import { db } from "../db";
 import { fail, type Viewer } from "../http";
 import {
+  deleteCommentReplyNotifications,
+  recordCommentReplyNotification,
   recordPostCommentNotification,
+  removeCommentReplyNotifications,
   removePostCommentNotification,
 } from "../lib/notifications";
 import { loadPollResults } from "../lib/polls";
@@ -282,15 +285,28 @@ export async function createComment(
     .where(eq(posts.id, postId));
   if (!post) fail(404, "Post not found");
 
-  let resolvedParentId = parentId || null;
-  if (resolvedParentId) {
+  // `parentId` names the comment actually replied to, which may itself be a
+  // reply. Threads are one level deep, so the new comment hangs off the
+  // thread's top-level comment, but the reply notification goes to the author
+  // of the comment that was replied to.
+  let repliedTo: { id: string; userId: string } | null = null;
+  let resolvedParentId: string | null = null;
+  if (parentId) {
     const [parent] = await db
-      .select({ id: comments.id, parentId: comments.parentId })
+      .select({
+        id: comments.id,
+        postId: comments.postId,
+        userId: comments.userId,
+        parentId: comments.parentId,
+      })
       .from(comments)
-      .where(eq(comments.id, resolvedParentId));
-    if (parent?.parentId) {
-      resolvedParentId = parent.parentId;
+      .where(eq(comments.id, parentId));
+    if (!parent) fail(404, "Comment not found");
+    if (parent.postId !== postId) {
+      fail(400, "That comment belongs to a different post");
     }
+    repliedTo = { id: parent.id, userId: parent.userId };
+    resolvedParentId = parent.parentId ?? parent.id;
   }
 
   const id = newId();
@@ -328,11 +344,22 @@ export async function createComment(
   // The comment itself is already durable. Notification bookkeeping is
   // secondary, so a failure here must not turn a posted comment into an error.
   try {
-    await recordPostCommentNotification({
-      postId,
-      actorId: viewer.id,
-      recipientId: post.authorId,
-    });
+    if (repliedTo) {
+      await recordCommentReplyNotification({
+        commentId: repliedTo.id,
+        actorId: viewer.id,
+        recipientId: repliedTo.userId,
+      });
+    }
+    // A reply to the post author's own comment already told them, more
+    // specifically, through the reply notification.
+    if (repliedTo?.userId !== post.authorId) {
+      await recordPostCommentNotification({
+        postId,
+        actorId: viewer.id,
+        recipientId: post.authorId,
+      });
+    }
   } catch (error) {
     console.error("failed to record comment notification", error);
   }
@@ -347,6 +374,7 @@ async function findOwnComment(viewer: Viewer, commentId: string) {
       id: comments.id,
       postId: comments.postId,
       userId: comments.userId,
+      parentId: comments.parentId,
       images: comments.images,
     })
     .from(comments)
@@ -394,7 +422,11 @@ export async function deleteComment(
   const removed = await db
     .delete(comments)
     .where(or(eq(comments.id, commentId), eq(comments.parentId, commentId)))
-    .returning({ userId: comments.userId, images: comments.images });
+    .returning({
+      id: comments.id,
+      userId: comments.userId,
+      images: comments.images,
+    });
 
   // The comments are already gone; their files and the notification
   // bookkeeping are secondary, so a failure in either must not report the
@@ -409,9 +441,50 @@ export async function deleteComment(
       comment.postId,
       removed.map((r) => r.userId),
     );
+    await settleReplyNotifications(
+      comment,
+      removed.map((r) => r.id),
+    );
   } catch (error) {
     console.error("failed to update comment notification", error);
   }
+}
+
+/**
+ * After comments leave a thread. Reply notifications about the deleted
+ * comments go entirely, since there is nothing left to point at. When the
+ * deleted comment was a reply, its thread stands, and its author drops out of
+ * the thread's open reply notifications once they have no reply left in it.
+ * Which comment in the thread a reply answered isn't stored, so "no reply left
+ * in the thread" is the closest test.
+ */
+async function settleReplyNotifications(
+  deleted: { userId: string; parentId: string | null },
+  removedIds: string[],
+): Promise<void> {
+  await deleteCommentReplyNotifications(removedIds);
+
+  const threadId = deleted.parentId;
+  if (!threadId) return;
+
+  const thread = await db
+    .select({
+      id: comments.id,
+      userId: comments.userId,
+      parentId: comments.parentId,
+    })
+    .from(comments)
+    .where(or(eq(comments.id, threadId), eq(comments.parentId, threadId)));
+
+  const stillReplying = thread.some(
+    (c) => c.parentId === threadId && c.userId === deleted.userId,
+  );
+  if (stillReplying) return;
+
+  await removeCommentReplyNotifications(
+    thread.map((c) => c.id),
+    deleted.userId,
+  );
 }
 
 /**

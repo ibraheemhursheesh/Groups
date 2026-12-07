@@ -33,3 +33,8 @@ export function describePostComment(names: string[], total: number): string {
   const who = summarizeActors(names, total);
   return who ? `${who} commented on your post` : "";
 }
+
+export function describeCommentReply(names: string[], total: number): string {
+  const who = summarizeActors(names, total);
+  return who ? `${who} replied to your comment` : "";
+}

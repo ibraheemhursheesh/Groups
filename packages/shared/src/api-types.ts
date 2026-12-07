@@ -226,12 +226,16 @@ export type NotificationItem = {
   commentParentId: string | null;
   actorImages: (string | null)[];
   actorCount: number;
-  read: boolean;
+  // False until the recipient clicks this notification; the list shows it as
+  // new until then. Seeing it (opening the list) only clears the badge.
+  acknowledged: boolean;
   updatedAt: Date;
 };
 
 export type NotificationFeed = {
   items: NotificationItem[];
+  // Groups not yet seen — what the badge shows. Opening the notifications
+  // clears it; it says nothing about which rows were clicked.
   unreadCount: number;
 };
 

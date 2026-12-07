@@ -1,6 +1,5 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Bell } from "lucide-react";
 import {
@@ -11,9 +10,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import type { NotificationItem } from "@groupss/shared/api-types";
-import { getNotifications, markNotificationsRead } from "@/lib/api/browser";
 import { useSession } from "@/app/lib/auth-client";
-import { useRealtimeEvents } from "@/components/realtime-provider";
+import { useNotifications } from "@/app/lib/use-notifications";
 import { timeAgo } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 
@@ -36,56 +34,18 @@ export function NotificationsBell({
   contentClassName = "w-80",
 }: NotificationsBellProps = {}) {
   const { data: session } = useSession();
-  const userId = session?.user?.id ?? null;
+  const { items, unreadCount, loaded, markSeen, acknowledge } =
+    useNotifications();
 
-  const [items, setItems] = useState<NotificationItem[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [loaded, setLoaded] = useState(false);
-  // Frozen at open time so rows you are *currently* reading keep their "new"
-  // treatment even though opening the panel has already marked them read.
-  const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
-
-  const refresh = useCallback(async () => {
-    const feed = await getNotifications();
-    setItems(feed.items);
-    setUnreadCount(feed.unreadCount);
-    setLoaded(true);
-  }, []);
-
-  useEffect(() => {
-    if (!userId) return;
-    void refresh();
-  }, [userId, refresh]);
-
-  useRealtimeEvents(
-    useCallback(
-      (event) => {
-        if (event.kind !== "notifications-changed") return;
-        void refresh();
-      },
-      [refresh],
-    ),
-  );
-
-  const handleOpenChange = (open: boolean) => {
-    if (!open) {
-      setHighlighted(new Set());
-      return;
-    }
-
-    setHighlighted(
-      new Set(items.filter((item) => !item.read).map((item) => item.id)),
-    );
-    if (unreadCount === 0) return;
-
-    setUnreadCount(0);
-    void markNotificationsRead().then(refresh);
-  };
-
-  if (!userId) return null;
+  if (!session?.user) return null;
 
   return (
-    <DropdownMenu onOpenChange={handleOpenChange}>
+    // Opening the panel clears the badge; each row stays new until clicked.
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) markSeen();
+      }}
+    >
       <DropdownMenuTrigger asChild>
         {renderTrigger ? (
           renderTrigger(unreadCount)
@@ -115,9 +75,10 @@ export function NotificationsBell({
             <DropdownMenuItem key={item.id} asChild>
               <Link
                 href={notificationHref(item)}
+                onClick={() => acknowledge(item.id)}
                 className={cn(
                   "flex cursor-pointer items-start gap-2 py-2",
-                  (!item.read || highlighted.has(item.id)) && "bg-accent/50",
+                  !item.acknowledged && "bg-accent/50",
                 )}
               >
                 <ActorAvatars
@@ -135,6 +96,7 @@ export function NotificationsBell({
                     {timeAgo(new Date(item.updatedAt))}
                   </span>
                 </span>
+                {!item.acknowledged && <NewMark />}
               </Link>
             </DropdownMenuItem>
           ))
@@ -158,6 +120,19 @@ export function notificationHref(item: NotificationItem): string {
   return `${path}?${params}`;
 }
 
+/**
+ * The dot at the end of a notification that hasn't been clicked yet. The row's
+ * tint says the same thing; the dot keeps it readable while hovering, which
+ * tints every row, and says "New" to screen readers.
+ */
+export function NewMark() {
+  return (
+    <span className="ml-auto mt-1.5 size-2 shrink-0 rounded-full bg-primary">
+      <span className="sr-only">New</span>
+    </span>
+  );
+}
+
 export function ActorAvatars({
   images,
   total,
@@ -176,7 +151,7 @@ export function ActorAvatars({
             key={index}
             src={image}
             alt=""
-            className="h-6 w-6 rounded-full border border-background object-cover"
+            className="size-12 rounded-full border border-background object-cover"
           />
         ) : (
           <span

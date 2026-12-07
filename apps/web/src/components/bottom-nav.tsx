@@ -22,7 +22,7 @@ const itemClass = (active: boolean) =>
 export function BottomNav() {
   const pathname = usePathname();
   const { data: session } = useSession();
-  const { unreadCount } = useNotifications();
+  const { unreadCount, markSeen } = useNotifications();
   const user = session?.user as
     | { handle?: string; image?: string | null }
     | undefined;
@@ -44,6 +44,9 @@ export function BottomNav() {
         href="/notifications"
         className={itemClass(pathname === "/notifications")}
         aria-label="Notifications"
+        // Heading to the list is seeing it: the badge goes now, not once the
+        // page has loaded.
+        onClick={markSeen}
       >
         <Bell className="size-6" />
         {unreadCount > 0 && (

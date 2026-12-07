@@ -11,6 +11,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AccountSwitcher } from "@/components/account-switcher";
 import { RealtimeProvider } from "@/components/realtime-provider";
+import { NotificationsProvider } from "@/app/lib/use-notifications";
 import { AppShell } from "@/components/app-shell";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from "@vercel/analytics/next";
@@ -83,9 +84,13 @@ export default function RootLayout({
               <AccountSwitcher />
             </div>
           </div>
-          <ThemeProvider>
-            <AppShell>{children}</AppShell>
-          </ThemeProvider>
+          {/* One notification feed for the navs' badges and the
+              notifications page, so they can never disagree. */}
+          <NotificationsProvider>
+            <ThemeProvider>
+              <AppShell>{children}</AppShell>
+            </ThemeProvider>
+          </NotificationsProvider>
         </RealtimeProvider>
         <SpeedInsights />
         <Analytics />

@@ -199,6 +199,12 @@ export function createEndpoints(api: Requester) {
     markNotificationsRead: () =>
       api.send<void>("POST", "/api/notifications/read"),
 
+    acknowledgeNotification: (notificationId: string) =>
+      api.send<void>(
+        "POST",
+        `/api/notifications/${seg(notificationId)}/acknowledge`,
+      ),
+
     // ---- Profiles & handles -----------------------------------------------
 
     getProfileByHandle: (handle: string) =>

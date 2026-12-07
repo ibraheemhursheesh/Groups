@@ -1,4 +1,5 @@
-import { and, count, desc, eq, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
   comments,
   notificationActors,
@@ -11,6 +12,7 @@ import type {
   NotificationItem,
 } from "@groupss/shared/api-types";
 import {
+  describeCommentReply,
   describePostComment,
   describePostLike,
   MAX_NAMED_ACTORS,
@@ -18,11 +20,26 @@ import {
 import { userTopic } from "@groupss/shared/realtime";
 import { db } from "../db";
 import type { Viewer } from "../http";
-import { POST_COMMENT, POST_LIKE } from "../lib/notifications";
+import { COMMENT_REPLY, POST_COMMENT, POST_LIKE } from "../lib/notifications";
 import { publish } from "../realtime/bus";
 
 const FEED_LIMIT = 20;
 const PREVIEW_LENGTH = 90;
+
+// The comment a reply notification is about. The join only matches reply
+// groups: everything else targets a post, never a comment.
+const targetComment = alias(comments, "target_comment");
+const targetCommentJoin = and(
+  eq(notifications.type, COMMENT_REPLY),
+  eq(targetComment.id, notifications.targetId),
+);
+// The post a group is about: the target itself, or the replied-to comment's.
+const targetPostJoin = eq(
+  posts.id,
+  sql`coalesce(${targetComment.postId}, ${notifications.targetId})`,
+);
+// The comment a comment or reply notification points at (see getNotifications).
+const pointedComment = alias(comments, "pointed_comment");
 
 /**
  * The recipient's aggregation groups, newest activity first, already collapsed
@@ -38,8 +55,9 @@ export async function getNotifications(
 
   // Joining posts does double duty: it supplies the preview and it drops groups
   // whose post has since been deleted, so a dead group can't occupy one of the
-  // feed's slots. Every notification type targets a post today; a type that
-  // targets something else will need this join split per type.
+  // feed's slots. Likes and comments target the post itself; a reply targets a
+  // comment, which leads to the post — and a deleted comment leads nowhere, so
+  // its group drops out the same way.
   const [groups, [unread]] = await Promise.all([
     db
       .select({
@@ -47,19 +65,23 @@ export async function getNotifications(
         type: notifications.type,
         targetId: notifications.targetId,
         updatedAt: notifications.updatedAt,
-        readAt: notifications.readAt,
+        acknowledgedAt: notifications.acknowledgedAt,
+        postId: posts.id,
         postContent: posts.content,
         postGroupId: posts.groupId,
+        targetCommentContent: targetComment.content,
       })
       .from(notifications)
-      .innerJoin(posts, eq(posts.id, notifications.targetId))
+      .leftJoin(targetComment, targetCommentJoin)
+      .innerJoin(posts, targetPostJoin)
       .where(eq(notifications.recipientId, recipientId))
       .orderBy(desc(notifications.updatedAt))
       .limit(FEED_LIMIT),
     db
       .select({ value: count() })
       .from(notifications)
-      .innerJoin(posts, eq(posts.id, notifications.targetId))
+      .leftJoin(targetComment, targetCommentJoin)
+      .innerJoin(posts, targetPostJoin)
       .where(
         and(
           eq(notifications.recipientId, recipientId),
@@ -96,40 +118,70 @@ export async function getNotifications(
       .where(inArray(notificationActors.notificationId, groupIds)),
   );
 
-  // A comment notification points at the newest comment on its post. Every
-  // commenter other than the author is an actor in the group, so "newest
-  // comment not by the author" is the newest comment the group is about.
-  const commentedPostIds = groups
-    .filter((g) => g.type === POST_COMMENT)
-    .map((g) => g.targetId);
+  // Comment and reply notifications point at the newest comment the group is
+  // about. An actor's row is stamped when they last joined the group, just
+  // after their comment was written, so each actor's newest comment in the
+  // right place *as of that stamp* is the one that put them there, and a later
+  // comment of theirs elsewhere in the thread can't take its place. The newest
+  // of those across the group's actors is the one to show.
+  const pointedGroupIds = groups
+    .filter((g) => g.type === POST_COMMENT || g.type === COMMENT_REPLY)
+    .map((g) => g.id);
 
-  const [actorRows, latestComments] = await Promise.all([
+  const [actorRows, pointedComments] = await Promise.all([
     db
       .with(ranked)
       .select()
       .from(ranked)
       .where(lte(ranked.rank, sql`${MAX_NAMED_ACTORS}`))
       .orderBy(ranked.notificationId, ranked.rank),
-    commentedPostIds.length > 0
+    pointedGroupIds.length > 0
       ? db
-          .selectDistinctOn([comments.postId], {
-            postId: comments.postId,
-            id: comments.id,
-            parentId: comments.parentId,
+          .selectDistinctOn([notificationActors.notificationId], {
+            notificationId: notificationActors.notificationId,
+            id: pointedComment.id,
+            parentId: pointedComment.parentId,
           })
-          .from(comments)
-          .where(
+          .from(notificationActors)
+          .innerJoin(
+            notifications,
+            eq(notifications.id, notificationActors.notificationId),
+          )
+          .leftJoin(targetComment, targetCommentJoin)
+          .innerJoin(
+            pointedComment,
             and(
-              inArray(comments.postId, commentedPostIds),
-              ne(comments.userId, recipientId),
+              eq(pointedComment.userId, notificationActors.actorId),
+              lte(pointedComment.createdAt, notificationActors.createdAt),
+              or(
+                // Anywhere on the post…
+                and(
+                  eq(notifications.type, POST_COMMENT),
+                  eq(pointedComment.postId, notifications.targetId),
+                ),
+                // …or among the replies in the replied-to comment's thread
+                // (threads are one level deep, so that is the top-level
+                // comment's replies even when the target is itself a reply).
+                and(
+                  eq(notifications.type, COMMENT_REPLY),
+                  eq(
+                    pointedComment.parentId,
+                    sql`coalesce(${targetComment.parentId}, ${targetComment.id})`,
+                  ),
+                ),
+              ),
             ),
           )
-          .orderBy(comments.postId, desc(comments.createdAt))
+          .where(inArray(notificationActors.notificationId, pointedGroupIds))
+          .orderBy(
+            notificationActors.notificationId,
+            desc(pointedComment.createdAt),
+          )
       : [],
   ]);
 
-  const latestCommentByPost = new Map(
-    latestComments.map((c) => [c.postId, c]),
+  const pointedCommentByGroup = new Map(
+    pointedComments.map((c) => [c.notificationId, c]),
   );
 
   const actorsByGroup = new Map<
@@ -157,29 +209,34 @@ export async function getNotifications(
         ? describePostLike(actors.names, actors.total)
         : group.type === POST_COMMENT
           ? describePostComment(actors.names, actors.total)
-          : "";
+          : group.type === COMMENT_REPLY
+            ? describeCommentReply(actors.names, actors.total)
+            : "";
     if (!text) continue;
 
-    const comment =
-      group.type === POST_COMMENT
-        ? latestCommentByPost.get(group.targetId)
-        : undefined;
+    const comment = pointedCommentByGroup.get(group.id);
+    // A reply notification previews the comment that was replied to — the
+    // recipient's own words — rather than the post.
+    const preview =
+      group.type === COMMENT_REPLY
+        ? (group.targetCommentContent ?? "")
+        : group.postContent;
 
     items.push({
       id: group.id,
       type: group.type,
       text,
-      postId: group.targetId,
+      postId: group.postId,
       groupId: group.postGroupId,
       postPreview:
-        group.postContent.length > PREVIEW_LENGTH
-          ? `${group.postContent.slice(0, PREVIEW_LENGTH).trimEnd()}…`
-          : group.postContent,
+        preview.length > PREVIEW_LENGTH
+          ? `${preview.slice(0, PREVIEW_LENGTH).trimEnd()}…`
+          : preview,
       commentId: comment?.id ?? null,
       commentParentId: comment?.parentId ?? null,
       actorImages: actors.images,
       actorCount: actors.total,
-      read: group.readAt !== null,
+      acknowledged: group.acknowledgedAt !== null,
       updatedAt: group.updatedAt,
     });
   }
@@ -188,10 +245,11 @@ export async function getNotifications(
 }
 
 /**
- * Marks every open group read, which clears the badge. Unlike before, this no
- * longer ends the group's life: a later like re-opens the same group (see
- * {@link recordPostLikeNotification}), so the author keeps accumulating likes on
- * one notification instead of getting a fresh one after each check.
+ * Marks every unseen group seen, which clears the badge. It does not touch the
+ * "new" treatment of each row — that waits for {@link acknowledgeNotification}
+ * — and it doesn't end the group's life either: a later like re-opens the same
+ * group, so the author keeps accumulating likes on one notification instead of
+ * getting a fresh one after each check.
  */
 export async function markNotificationsRead(viewer: Viewer): Promise<void> {
   const recipientId = viewer.id;
@@ -209,6 +267,38 @@ export async function markNotificationsRead(viewer: Viewer): Promise<void> {
 
   // Other tabs are looking at the same badge.
   if (closed.length > 0) {
+    publish(userTopic(recipientId), { kind: "notifications-changed" });
+  }
+}
+
+/**
+ * The recipient clicked one notification: it stops showing as new. Clicking
+ * implies having seen it, so it leaves the badge too if it was still on it.
+ * Someone else's notification, or one already acknowledged, is a silent no-op.
+ */
+export async function acknowledgeNotification(
+  viewer: Viewer,
+  notificationId: string,
+): Promise<void> {
+  const recipientId = viewer.id;
+  const now = new Date();
+
+  const acknowledged = await db
+    .update(notifications)
+    .set({
+      acknowledgedAt: now,
+      readAt: sql`coalesce(${notifications.readAt}, ${now})`,
+    })
+    .where(
+      and(
+        eq(notifications.id, notificationId),
+        eq(notifications.recipientId, recipientId),
+        isNull(notifications.acknowledgedAt),
+      ),
+    )
+    .returning({ id: notifications.id });
+
+  if (acknowledged.length > 0) {
     publish(userTopic(recipientId), { kind: "notifications-changed" });
   }
 }

@@ -1,0 +1,106 @@
+/* The section around the figure, in the original page's palette: a neutral
+   page, a slightly raised card and a sky accent. Dark mode is the original's
+   default look. */
+.stage {
+  --stage-base: oklch(0.985 0 0);
+  --stage-card: oklch(0.97 0 0);
+  --stage-card-border: oklch(0.87 0 0);
+  --stage-strong: oklch(0.145 0 0);
+  --stage-body: color-mix(in oklab, oklch(0.145 0 0) 75%, transparent);
+  --stage-muted: color-mix(in oklab, oklch(0.145 0 0) 60%, transparent);
+  --stage-accent: oklch(0.588 0.158 241.966);
+  --stage-accent-foreground: oklch(0.977 0.013 236.62);
+
+  /* Diagram tokens, read by the SVG's attributes and by the timeline. */
+  --diagram-foreground: #171717;
+  --diagram-muted: #a3a3a3;
+  --diagram-surface: #f5f5f5;
+  --diagram-surface-sunken: #fafafa;
+  --diagram-border: #d4d4d4;
+  --diagram-pink: #e11d48;
+  --diagram-blue: #0284c7;
+  --diagram-yellow: #d97706;
+
+  background: var(--stage-base);
+  color: var(--stage-strong);
+}
+
+:global(.dark) .stage {
+  --stage-base: oklch(0.182 0 0);
+  --stage-card: oklch(0.205 0 0);
+  --stage-card-border: oklch(0.371 0 0);
+  --stage-strong: #fff;
+  --stage-body: rgb(255 255 255 / 0.7);
+  --stage-muted: rgb(255 255 255 / 0.5);
+  --stage-accent: oklch(0.746 0.16 232.661);
+  --stage-accent-foreground: oklch(0.293 0.066 243.157);
+
+  --diagram-foreground: #fff;
+  --diagram-muted: #606060;
+  --diagram-surface: #262626;
+  --diagram-surface-sunken: #171717;
+  --diagram-border: #404040;
+  --diagram-pink: #fb7185;
+  --diagram-blue: #38bdf8;
+  --diagram-yellow: #fbbf24;
+}
+
+.card {
+  background: var(--stage-card);
+  border: 1px solid var(--stage-card-border);
+}
+
+.badge {
+  background: var(--stage-accent);
+  color: var(--stage-accent-foreground);
+}
+
+.accent {
+  color: var(--stage-accent);
+}
+
+.body {
+  color: var(--stage-body);
+}
+
+.muted {
+  color: var(--stage-muted);
+}
+
+.mono {
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+/* The original's display face is commercial; Georgia is the fallback it
+   names itself. */
+.serif {
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+/* ---------- diagram ---------- */
+
+.diagram text {
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.url {
+  font-weight: 700;
+}
+
+/* The halo behind every connector dot swells by 20% and back, forever. */
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(var(--pulse-factor, 1.2));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .halo {
+    animation: breathe 2s ease-in-out infinite;
+  }
+}

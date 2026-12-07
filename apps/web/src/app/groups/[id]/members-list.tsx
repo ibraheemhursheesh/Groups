@@ -25,7 +25,12 @@ export function MembersList({
   groupId: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [localMembers, setLocalMembers] = useState(members.filter((m) => m.role !== "admin"));
+  // Admins first; everyone else keeps the order the server sent.
+  const [localMembers, setLocalMembers] = useState(() =>
+    [...members].sort(
+      (a, b) => Number(b.role === "admin") - Number(a.role === "admin"),
+    ),
+  );
 
   const displayMembers = localMembers.slice(0, 10);
 
@@ -99,8 +104,13 @@ export function MembersList({
                     {m.userName || m.userId}
                     {m.userId === currentUserId && " (you)"}
                   </span>
+                  {m.role === "admin" && (
+                    <span className="rounded-md bg-amber-500/50 px-1.5 py-0.5 text-xs text-muted-foreground">
+                      admin
+                    </span>
+                  )}
                 </div>
-                {isAdmin && m.userId !== currentUserId && (
+                {isAdmin && m.userId !== currentUserId && m.role !== "admin" && (
                   <Button
                     variant="ghost"
                     size="xs"

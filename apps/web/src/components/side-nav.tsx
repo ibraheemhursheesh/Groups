@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 export function SideNav() {
   const pathname = usePathname();
   const { data: session } = useSession();
-  const { unreadCount } = useNotifications();
+  const { unreadCount, markSeen } = useNotifications();
   const user = session?.user as
     | { handle?: string; image?: string | null }
     | undefined;
@@ -39,6 +39,9 @@ export function SideNav() {
         icon={Bell}
         active={pathname === "/notifications"}
         badge={unreadCount}
+        // Heading to the list is seeing it: the badge goes now, not once the
+        // page has loaded.
+        onClick={markSeen}
       />
       <NavItem href={profileHref} label="Profile" active={onProfile}>
         {user.image ? (
@@ -65,6 +68,7 @@ function NavItem({
   icon: Icon,
   active,
   badge = 0,
+  onClick,
   children,
 }: {
   href: string;
@@ -72,12 +76,14 @@ function NavItem({
   icon?: LucideIcon;
   active: boolean;
   badge?: number;
+  onClick?: () => void;
   /** Drawn in place of `icon`, e.g. the profile picture. */
   children?: React.ReactNode;
 }) {
   return (
     <Link
       href={href}
+      onClick={onClick}
       // The label is hidden on the icon-only rail, so the name lives here.
       aria-label={label}
       aria-current={active ? "page" : undefined}

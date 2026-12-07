@@ -1,8 +1,10 @@
-// This file configures the initialization of Sentry on the client.
+// This file configures the initialization of Sentry and PostHog on the client.
 // The added config here will be used whenever a users loads a page in their browser.
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
+// https://posthog.com/docs/libraries/next-js
 
 import * as Sentry from "@sentry/nextjs";
+import posthog from "posthog-js";
 
 Sentry.init({
   dsn: "https://073a01b6333a6447f765c54e0dc4b5c7@o4512004557504512.ingest.de.sentry.io/4512004565303376",
@@ -27,6 +29,11 @@ Sentry.init({
     // userInfo: false,
     // httpBodies: [],
   },
+});
+
+posthog.init(process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN!, {
+  api_host: process.env.NEXT_PUBLIC_POSTHOG_HOST,
+  defaults: "2026-08-30",
 });
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;

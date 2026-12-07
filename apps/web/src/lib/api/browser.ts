@@ -12,6 +12,7 @@ const api = createEndpoints(
 );
 
 export const {
+  acknowledgeNotification,
   checkHandleAvailability,
   createComment,
   createGroup,
