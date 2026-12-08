@@ -80,6 +80,7 @@ function reply(overrides: Partial<NotificationItem> = {}): NotificationItem {
     postPreview: "My comment",
     commentId: "reply-1",
     commentParentId: "comment-1",
+    actorNames: ["Person B"],
     actorImages: [null],
     actorCount: 1,
     acknowledged: false,
@@ -149,7 +150,7 @@ describe("notifications badge and page", () => {
       </NotificationsProvider>,
     );
 
-    await screen.findByText("Person B replied to your comment");
+    await screen.findByRole("link", { name: /Person B replied to your comment/ });
     await waitFor(() => expect(badge()).toBeNull());
     expect(mocks.markNotificationsRead).toHaveBeenCalledTimes(1);
   });
@@ -161,6 +162,7 @@ describe("notifications badge and page", () => {
         reply({
           id: "notification-2",
           text: "Person C liked your post",
+          actorNames: ["Person C"],
           type: "post_like",
           commentId: null,
           commentParentId: null,
@@ -209,7 +211,7 @@ describe("notifications badge and page", () => {
         <NotificationsPage />
       </NotificationsProvider>,
     );
-    await screen.findByText("Person B replied to your comment");
+    await screen.findByRole("link", { name: /Person B replied to your comment/ });
     expect(mocks.markNotificationsRead).not.toHaveBeenCalled();
 
     server = feed(
@@ -217,6 +219,7 @@ describe("notifications badge and page", () => {
         reply({
           id: "notification-2",
           text: "Person C replied to your comment",
+          actorNames: ["Person C"],
         }),
         reply({ acknowledged: true }),
       ],
@@ -228,7 +231,7 @@ describe("notifications badge and page", () => {
       }
     });
 
-    await screen.findByText("Person C replied to your comment");
+    await screen.findByRole("link", { name: /Person C replied to your comment/ });
     await waitFor(() =>
       expect(mocks.markNotificationsRead).toHaveBeenCalledTimes(1),
     );

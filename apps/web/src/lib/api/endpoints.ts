@@ -11,7 +11,10 @@ import type {
   HomeGroups,
   LikeResult,
   MemberSearchResult,
+  MyPendingPost,
   NotificationFeed,
+  PendingJoinRequest,
+  PendingPost,
   PollVoteResult,
   PostPageData,
   ProfilePostsPage,
@@ -23,6 +26,7 @@ import type {
   VideoUploadTarget,
 } from "@groupss/shared/api-types";
 import type { LinkPreview } from "@groupss/shared/links";
+import type { AssignableRole } from "@groupss/shared/roles";
 import { orNull, type Requester } from "./http";
 
 const seg = encodeURIComponent;
@@ -81,10 +85,20 @@ export function createEndpoints(api: Requester) {
         { action },
       ),
 
+    getJoinRequests: (groupId: string) =>
+      api.get<PendingJoinRequest[]>(`/api/groups/${seg(groupId)}/join-requests`),
+
     kickMember: (memberId: string, groupId: string) =>
       api.send<void>(
         "DELETE",
         `/api/groups/${seg(groupId)}/members/${seg(memberId)}`,
+      ),
+
+    setMemberRole: (memberId: string, groupId: string, role: AssignableRole) =>
+      api.send<void>(
+        "PATCH",
+        `/api/groups/${seg(groupId)}/members/${seg(memberId)}`,
+        { role },
       ),
 
     searchGroupMembers: (groupId: string, query: string) =>
@@ -97,6 +111,12 @@ export function createEndpoints(api: Requester) {
 
     getApprovedPosts: (groupId: string, cursor?: string | null, limit = 10) =>
       api.get<FeedPage>(`/api/groups/${seg(groupId)}/posts`, { cursor, limit }),
+
+    getPendingPosts: (groupId: string) =>
+      api.get<PendingPost[]>(`/api/groups/${seg(groupId)}/pending-posts`),
+
+    getMyPendingPosts: (groupId: string) =>
+      api.get<MyPendingPost[]>(`/api/groups/${seg(groupId)}/my-pending-posts`),
 
     createPost: (formData: FormData) =>
       api.send<CreatePostResult>(

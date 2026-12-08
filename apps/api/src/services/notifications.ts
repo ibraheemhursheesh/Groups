@@ -24,7 +24,8 @@ import { COMMENT_REPLY, POST_COMMENT, POST_LIKE } from "../lib/notifications";
 import { publish } from "../realtime/bus";
 
 const FEED_LIMIT = 20;
-const PREVIEW_LENGTH = 90;
+// Short, Facebook-style: the preview runs on after the sentence, in quotes.
+const PREVIEW_LENGTH = 40;
 
 // The comment a reply notification is about. The join only matches reply
 // groups: everything else targets a post, never a comment.
@@ -234,6 +235,7 @@ export async function getNotifications(
           : preview,
       commentId: comment?.id ?? null,
       commentParentId: comment?.parentId ?? null,
+      actorNames: actors.names.slice(0, MAX_NAMED_ACTORS),
       actorImages: actors.images,
       actorCount: actors.total,
       acknowledged: group.acknowledgedAt !== null,

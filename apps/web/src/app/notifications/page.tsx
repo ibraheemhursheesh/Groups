@@ -6,11 +6,12 @@ import { ArrowLeft } from "lucide-react";
 import { useSession } from "@/app/lib/auth-client";
 import { useNotifications } from "@/app/lib/use-notifications";
 import {
-  ActorAvatars,
+  ActorAvatar,
   NewMark,
+  NotificationBody,
   notificationHref,
 } from "@/components/notifications-bell";
-import { timeAgo, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 /**
  * Full-page notifications feed, which the bell in the bottom and side navs
@@ -69,21 +70,8 @@ export default function NotificationsPage() {
                   !item.acknowledged && "bg-accent/50",
                 )}
               >
-                <ActorAvatars
-                  images={item.actorImages}
-                  total={item.actorCount}
-                />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm leading-snug">{item.text}</span>
-                  {item.postPreview && (
-                    <span className="truncate text-xs text-muted-foreground">
-                      {item.postPreview}
-                    </span>
-                  )}
-                  <span className="text-[11px] text-muted-foreground">
-                    {timeAgo(new Date(item.updatedAt))}
-                  </span>
-                </span>
+                <ActorAvatar image={item.actorImages[0]} />
+                <NotificationBody item={item} />
                 {!item.acknowledged && <NewMark />}
               </Link>
             </li>

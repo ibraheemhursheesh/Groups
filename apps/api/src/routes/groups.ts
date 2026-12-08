@@ -12,11 +12,16 @@ import {
   handlePostApproval,
   kickMember,
   leaveGroup,
+  listJoinRequests,
+  listMyPendingPosts,
+  listPendingPosts,
   requestToJoin,
   searchGroupMembers,
+  setMemberRole,
   sharePost,
   updateGroupSettings,
 } from "../services/groups";
+import { isAssignableRole } from "@groupss/shared/roles";
 import { fail, readJson, requireString, requireUser, viewerOf, type AppEnv } from "../http";
 import { uploadLimit } from "./upload-limit";
 
@@ -72,6 +77,10 @@ export const groupRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
 
+  .get("/:groupId/join-requests", async (c) => {
+    return c.json(await listJoinRequests(viewerOf(c), c.req.param("groupId")));
+  })
+
   .post("/:groupId/join-requests/:requestId", async (c) => {
     await handleJoinRequest(
       viewerOf(c),
@@ -91,10 +100,23 @@ export const groupRoutes = new Hono<AppEnv>()
     return c.json(results);
   })
 
+  .patch("/:groupId/members/:memberId", async (c) => {
+    const role = (await readJson(c)).role;
+    if (!isAssignableRole(role)) {
+      fail(400, 'role must be "member" or "subadmin"');
+    }
+    await setMemberRole(
+      viewerOf(c),
+      c.req.param("groupId"),
+      c.req.param("memberId"),
+      role,
+    );
+    return c.body(null, 204);
+  })
+
   .delete("/:groupId/members/:memberId", async (c) => {
     await kickMember(
       viewerOf(c),
-      c.req.raw.headers,
       c.req.param("groupId"),
       c.req.param("memberId"),
     );
@@ -112,6 +134,16 @@ export const groupRoutes = new Hono<AppEnv>()
       limit ? Number(limit) : undefined,
     );
     return c.json(page);
+  })
+
+  .get("/:groupId/pending-posts", async (c) => {
+    return c.json(await listPendingPosts(viewerOf(c), c.req.param("groupId")));
+  })
+
+  .get("/:groupId/my-pending-posts", async (c) => {
+    return c.json(
+      await listMyPendingPosts(viewerOf(c), c.req.param("groupId")),
+    );
   })
 
   .post("/:groupId/posts", uploadLimit, async (c) => {

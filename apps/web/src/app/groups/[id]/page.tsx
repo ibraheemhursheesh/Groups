@@ -3,7 +3,10 @@ import { PostsWrapper } from "./posts-wrapper";
 import { GroupActions } from "./leave-button";
 import { MembersList } from "./members-list";
 import { GroupSettingsDialog } from "./group-settings-dialog";
+import { GroupMenu } from "./group-menu";
+import { GroupFeedBridge } from "./group-feed-bridge";
 import { serverApi } from "@/lib/api/server";
+import { isModerator } from "@groupss/shared/roles";
 import { requireConfirmedHandle } from "@/app/lib/require-handle";
 import Image from "next/image";
 
@@ -47,112 +50,128 @@ export default async function GroupPage({
     : (org.metadata || {});
   const isPublic = !metadata?.isPrivate;
   const autoApprovePosts = !!metadata?.autoApprovePosts;
+  // Settings, deleting the group, and appointing subadmins stay the admin's;
+  // moderating members and posts is shared with subadmins.
+  const isAdmin = currentMember?.role === "admin";
+  const canModerate = isModerator(currentMember?.role);
+  const settings = {
+    groupId: id,
+    name: org.name,
+    description: metadata?.description || "",
+    logo: org.logo ?? null,
+    isPrivate: !!metadata?.isPrivate,
+    autoApprovePosts,
+  };
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-12">
-      <div className="mb-8">
-        {org.logo && (
-          <Image
-            src={org.logo}
-            alt={`${org.name} cover`}
-            className="mb-6 aspect-video w-full rounded-xl border object-cover"
-            width={700}
-            height={400}
-          />
-        )}
-        <h1
-          className={
-            "text-2xl font-bold tracking-tight" +
-            (currentMember?.role === "admin" ? " italic" : "")
-          }
-        >
-          {org.name}
-          <span className="text-sm font-normal text-muted-foreground bg-amber-500/50   rounded-md px-2 py-1 ml-2">
-            {currentMember?.role === "admin" ? " admin" : ""}
-          </span>
-        </h1>
-        {metadata?.description && (
-          <p className="mt-2 text-muted-foreground text-sm md:text-base">
-            {metadata.description}
-          </p>
-        )}
-        {currentMember && (
-          <div className="mt-2 flex items-center justify-between flex-wrap gap-4">
-            <div className="flex items-center gap-2">
-              {/* <p className="text-xs text-muted-foreground">
-                Role: {currentMember.role}
-              </p> */}
-              <MembersList
-                members={members as any[]}
-                currentUserId={currentMember.userId}
-                isAdmin={currentMember.role === "admin"}
-                groupId={id}
-              />
-            </div>
-            {currentMember.role === "admin" && (
-              <GroupSettingsDialog
-                groupId={id}
-                name={org.name}
-                description={metadata?.description || ""}
-                logo={org.logo ?? null}
-                isPrivate={!!metadata?.isPrivate}
-                autoApprovePosts={autoApprovePosts}
-              />
+    <GroupFeedBridge>
+      <main className="mx-auto max-w-3xl px-4 py-12">
+        <div className="mb-8">
+          {org.logo && (
+            <Image
+              src={org.logo}
+              alt={`${org.name} cover`}
+              className="mb-6 aspect-video w-full rounded-xl border object-cover"
+              width={700}
+              height={400}
+            />
+          )}
+          <div className="flex items-start justify-between gap-2">
+            <h1
+              className={
+                "min-w-0 text-2xl font-bold tracking-tight" +
+                (currentMember?.role === "admin" ? " italic" : "")
+              }
+            >
+              {org.name}
+              {/* <span className="text-sm font-normal text-muted-foreground bg-amber-500/50   rounded-md px-2 py-1 ml-2">
+                {currentMember?.role === "admin" ? " admin" : ""}
+              </span> */}
+            </h1>
+            {/* Mobile only: settings, moderation queues and leaving, gathered
+                into one menu. Desktop keeps them where they are on the page. */}
+            {currentMember && (
+              <GroupMenu role={currentMember.role} settings={settings} />
             )}
           </div>
+          {metadata?.description && (
+            <p className="mt-2 text-muted-foreground text-sm md:text-base">
+              {metadata.description}
+            </p>
+          )}
+          {currentMember && (
+            <div className="mt-2 flex items-center justify-between flex-wrap gap-4">
+              <div className="flex items-center gap-2">
+                {/* <p className="text-xs text-muted-foreground">
+                  Role: {currentMember.role}
+                </p> */}
+                <MembersList
+                  members={members}
+                  currentUserId={currentMember.userId}
+                  viewerRole={currentMember.role}
+                  groupId={id}
+                />
+              </div>
+              {isAdmin && (
+                <div className="hidden md:block">
+                  <GroupSettingsDialog {...settings} />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {!currentMember && !isPublic && (
+          <JoinButton
+            groupId={id}
+            hasExistingRequest={!!joinRequest}
+            isPublic={false}
+          />
         )}
-      </div>
 
-      {!currentMember && !isPublic && (
-        <JoinButton
-          groupId={id}
-          hasExistingRequest={!!joinRequest}
-          isPublic={false}
-        />
-      )}
+        {!currentMember && isPublic && (
+          <>
+            <PostsWrapper
+              groupId={id}
+              canModerate={false}
+              currentUserId=""
+              currentUserName={null}
+              currentUserHandle={null}
+              currentUserImage={null}
+              viewOnly
+              initialApprovedPosts={approvedPosts as any[]}
+              initialNextCursor={approvedNextCursor}
+              initialPendingPosts={[]}
+              initialMyPendingPosts={[]}
+              initialPendingRequests={[]}
+            />
+            <div className="mb-6">
+              <JoinButton groupId={id} hasExistingRequest={false} isPublic />
+            </div>
+          </>
+        )}
 
-      {!currentMember && isPublic && (
-        <>
-          <PostsWrapper
-            groupId={id}
-            isAdmin={false}
-            currentUserId=""
-            currentUserName={null}
-            currentUserHandle={null}
-            currentUserImage={null}
-            viewOnly
-            initialApprovedPosts={approvedPosts as any[]}
-            initialNextCursor={approvedNextCursor}
-            initialPendingPosts={[]}
-            initialMyPendingPosts={[]}
-            initialPendingRequests={[]}
-          />
-          <div className="mb-6">
-            <JoinButton groupId={id} hasExistingRequest={false} isPublic />
-          </div>
-        </>
-      )}
+        {currentMember && (
+          <>
+            <PostsWrapper
+              groupId={id}
+              canModerate={canModerate}
+              autoApprovePosts={autoApprovePosts}
+              currentUserId={currentMember.userId}
+              currentUserName={(currentMember as any).user?.name || null}
+              currentUserHandle={currentUserHandle}
+              currentUserImage={currentUserImage}
+              initialApprovedPosts={approvedPosts as any[]}
+              initialNextCursor={approvedNextCursor}
+              initialPendingPosts={pendingPosts as any[]}
+              initialMyPendingPosts={myPendingPosts as any[]}
+              initialPendingRequests={pendingRequests as any[]}
+            />
 
-      {currentMember && (
-        <>
-          <PostsWrapper
-            groupId={id}
-            isAdmin={currentMember.role === "admin"}
-            autoApprovePosts={autoApprovePosts}
-            currentUserId={currentMember.userId}
-            currentUserName={(currentMember as any).user?.name || null}
-            currentUserHandle={currentUserHandle}
-            currentUserImage={currentUserImage}
-            initialApprovedPosts={approvedPosts as any[]}
-            initialNextCursor={approvedNextCursor}
-            initialPendingPosts={pendingPosts as any[]}
-            initialMyPendingPosts={myPendingPosts as any[]}
-            initialPendingRequests={pendingRequests as any[]}
-          />
-
-          <GroupActions groupId={id} isAdmin={currentMember.role === "admin"} />
-        </>
-      )}
-    </main>
+            <GroupActions groupId={id} isAdmin={isAdmin} />
+          </>
+        )}
+      </main>
+    </GroupFeedBridge>
   );
 }

@@ -25,6 +25,16 @@ const member = ac.newRole({
   organization: [],
 });
 
+// Registered so Better Auth accepts the role on a member row, but granted
+// nothing here: its endpoints are public under /api/auth and have no notion of
+// "may kick members but not other subadmins". What a subadmin may do is
+// checked in the group services instead (see @groupss/shared/roles).
+const subadmin = ac.newRole({
+  member: [],
+  invitation: [],
+  organization: [],
+});
+
 export const auth = betterAuth({
   database: drizzleAdapter(db, {
     provider: "pg",
@@ -90,7 +100,7 @@ export const auth = betterAuth({
   plugins: [
     orgPlugin({
       ac,
-      roles: { admin, member },
+      roles: { admin, subadmin, member },
       allowUserToCreateOrganization: true,
       creatorRole: "admin",
       sendInvitationEmail: async () => {},

@@ -83,6 +83,7 @@ function aggregatedLike(
     postPreview: "Shipping the new feed today",
     commentId: null,
     commentParentId: null,
+    actorNames: ["Person B", "Person C"],
     actorImages: [null, null],
     actorCount: 5,
     acknowledged: false,
@@ -164,9 +165,24 @@ describe("NotificationsBell", () => {
 
     const rows = await screen.findAllByRole("menuitem");
     expect(rows).toHaveLength(1);
-    expect(
-      screen.getByText("Person B, Person C and 3 others liked your post"),
-    ).toBeTruthy();
+    expect(rows[0].textContent).toContain(
+      "Person B, Person C and 3 others liked your post",
+    );
+  });
+
+  it("bolds the actors' names and quotes the preview", async () => {
+    mocks.getNotifications.mockResolvedValue(feed([aggregatedLike()], 1));
+
+    renderBell();
+    await screen.findByText("1");
+    openMenu();
+
+    const row = await screen.findByRole("menuitem");
+    const bold = Array.from(row.querySelectorAll("strong")).map(
+      (el) => el.textContent,
+    );
+    expect(bold).toEqual(["Person B", "Person C"]);
+    expect(row.textContent).toContain('"Shipping the new feed today"');
   });
 
   it("links a row to the post it is about", async () => {
@@ -236,7 +252,7 @@ describe("NotificationsBell", () => {
     await screen.findByText("1");
     openMenu();
 
-    expect(await screen.findByText("Shipping the new feed today")).toBeTruthy();
+    expect(await screen.findByText(/"Shipping the new feed today"/)).toBeTruthy();
   });
 
   it("says so when there is nothing to show", async () => {
@@ -369,7 +385,7 @@ describe("NotificationsBell", () => {
     });
 
     expect(screen.queryByText("1")).toBeNull();
-    expect(screen.getByText("Shipping the new feed today")).toBeTruthy();
+    expect(screen.getByText(/"Shipping the new feed today"/)).toBeTruthy();
   });
 
   /* The push carries no content, so the bell has to go and re-read the feed

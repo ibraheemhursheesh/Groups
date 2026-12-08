@@ -1,12 +1,13 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 type PendingRequest = {
   id: string;
   userId: string;
   userName: string | null;
-  userHandle: string | null;
+  userHandle?: string | null;
   userImage: string | null;
   createdAt: Date;
 };
@@ -15,13 +16,15 @@ export function PendingRequestsSection({
   requests,
   onApprove,
   onReject,
+  className,
 }: {
   requests: PendingRequest[];
   onApprove: (requestId: string) => Promise<void>;
   onReject: (requestId: string) => Promise<void>;
+  className?: string;
 }) {
   return (
-    <div className="rounded-xl border p-4">
+    <div className={cn("rounded-xl border p-4", className)}>
       {/* <h3 className="mb-3 font-semibold">
         Pending join requests ({requests.length})
       </h3> */}

@@ -8,8 +8,6 @@ import {
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { ThemeProvider } from "@/components/theme-provider";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { AccountSwitcher } from "@/components/account-switcher";
 import { RealtimeProvider } from "@/components/realtime-provider";
 import { NotificationsProvider } from "@/app/lib/use-notifications";
 import { AppShell } from "@/components/app-shell";
@@ -70,20 +68,8 @@ export default function RootLayout({
         {/* Mounted here so the one SSE connection is opened once and survives
             every client-side navigation, rather than reconnecting per route. */}
         <RealtimeProvider>
-          {/* Theme toggle and account button, pinned to the top of the
-              viewport on every page and out of the document flow. On mobile
-              they sit in opposite corners; from `md` the side nav takes the
-              left edge, so the toggle joins the account button on the right.
-              The strip itself lets clicks through to the page under it.
-              Notifications are in the bottom and side navs. */}
-          <div className="pointer-events-none fixed inset-x-4 top-4 z-50 flex items-center gap-2">
-            <div className="pointer-events-auto md:ml-auto">
-              <ThemeToggle />
-            </div>
-            <div className="pointer-events-auto ml-auto md:ml-0">
-              <AccountSwitcher />
-            </div>
-          </div>
+          {/* Dark mode and account switching live on /settings, reached
+              from the gear in the bottom and side navs. */}
           {/* One notification feed for the navs' badges and the
               notifications page, so they can never disagree. */}
           <NotificationsProvider>

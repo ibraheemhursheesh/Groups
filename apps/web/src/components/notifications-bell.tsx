@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Bell } from "lucide-react";
+import { Bell, User } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -81,21 +81,8 @@ export function NotificationsBell({
                   !item.acknowledged && "bg-accent/50",
                 )}
               >
-                <ActorAvatars
-                  images={item.actorImages}
-                  total={item.actorCount}
-                />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm leading-snug">{item.text}</span>
-                  {item.postPreview && (
-                    <span className="truncate text-xs text-muted-foreground">
-                      {item.postPreview}
-                    </span>
-                  )}
-                  <span className="text-[11px] text-muted-foreground">
-                    {timeAgo(new Date(item.updatedAt))}
-                  </span>
-                </span>
+                <ActorAvatar image={item.actorImages[0]} />
+                <NotificationBody item={item} />
                 {!item.acknowledged && <NewMark />}
               </Link>
             </DropdownMenuItem>
@@ -121,6 +108,48 @@ export function notificationHref(item: NotificationItem): string {
 }
 
 /**
+ * A row's text column: the sentence with the actors' names in bold, the quoted
+ * post or comment it is about, and when it happened.
+ */
+export function NotificationBody({ item }: { item: NotificationItem }) {
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      {/* One flowing sentence, Facebook-style: the preview (already cut short
+          by the server) follows the statement on the same line. */}
+      <span className="text-sm leading-snug">
+        <ActorSentence text={item.text} names={item.actorNames ?? []} />
+        {item.postPreview && <>: &quot;{item.postPreview}&quot;</>}
+      </span>
+      <span className="text-[11px] text-muted-foreground">
+        {timeAgo(new Date(item.updatedAt))}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Bolds each actor name where it appears in the sentence, in order. A name
+ * that can't be found is skipped, so the worst case is plain text.
+ */
+function ActorSentence({ text, names }: { text: string; names: string[] }) {
+  const parts: React.ReactNode[] = [];
+  let rest = text;
+  names.forEach((name, index) => {
+    const at = name ? rest.indexOf(name) : -1;
+    if (at < 0) return;
+    if (at > 0) parts.push(rest.slice(0, at));
+    parts.push(
+      <strong key={index} className="font-semibold">
+        {name}
+      </strong>,
+    );
+    rest = rest.slice(at + name.length);
+  });
+  parts.push(rest);
+  return <>{parts}</>;
+}
+
+/**
  * The dot at the end of a notification that hasn't been clicked yet. The row's
  * tint says the same thing; the dot keeps it readable while hovering, which
  * tints every row, and says "New" to screen readers.
@@ -133,34 +162,24 @@ export function NewMark() {
   );
 }
 
-export function ActorAvatars({
-  images,
-  total,
-}: {
-  images: (string | null)[];
-  total: number;
-}) {
-  const shown = images.slice(0, 2);
-
+/**
+ * The most recent actor's avatar. Like Facebook, a group of several people
+ * still shows just one face; the sentence names the rest.
+ */
+export function ActorAvatar({ image }: { image: string | null | undefined }) {
   return (
-    <span className="flex shrink-0 -space-x-2 pt-0.5">
-      {shown.map((image, index) =>
-        image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            key={index}
-            src={image}
-            alt=""
-            className="size-12 rounded-full border border-background object-cover"
-          />
-        ) : (
-          <span
-            key={index}
-            className="flex h-6 w-6 items-center justify-center rounded-full border border-background bg-muted text-[10px]"
-          >
-            {total > 1 ? "•" : ""}
-          </span>
-        ),
+    <span className="shrink-0 pt-0.5">
+      {image ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={image}
+          alt=""
+          className="size-12 rounded-full border border-background object-cover"
+        />
+      ) : (
+        <span className="flex size-12 items-center justify-center rounded-full border border-background bg-muted text-muted-foreground">
+          <User className="size-6" />
+        </span>
       )}
     </span>
   );

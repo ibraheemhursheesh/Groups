@@ -224,6 +224,9 @@ export type NotificationItem = {
   // shown. Both are null for likes.
   commentId: string | null;
   commentParentId: string | null;
+  // The named actors, exactly as they appear at the front of `text`, so the
+  // client can set them apart (bold) without re-deriving the sentence.
+  actorNames: string[];
   actorImages: (string | null)[];
   actorCount: number;
   // False until the recipient clicks this notification; the list shows it as

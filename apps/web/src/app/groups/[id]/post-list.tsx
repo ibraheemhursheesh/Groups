@@ -54,7 +54,7 @@ type Post = {
 export function PostList({
   posts,
   currentUserId,
-  isAdmin,
+  canModerate,
   groupId,
   onDelete,
   onEdit,
@@ -66,7 +66,8 @@ export function PostList({
 }: {
   posts: Post[];
   currentUserId: string;
-  isAdmin: boolean;
+  /** Admins and subadmins may delete anyone's post. */
+  canModerate: boolean;
   groupId: string;
   onDelete: (postId: string) => void;
   onEdit: (
@@ -446,7 +447,7 @@ export function PostList({
                       <PostActionMenu
                         postUrl={`/groups/${groupId}/post/${post.id}`}
                         canEdit={isOwner}
-                        canDelete={isAdmin || isOwner}
+                        canDelete={canModerate || isOwner}
                         onEdit={() => setEditingPost(post)}
                         onDelete={() => onDelete(post.id)}
                         trigger={

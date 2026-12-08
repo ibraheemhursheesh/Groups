@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, Home, User, type LucideIcon } from "lucide-react";
+import { Bell, Home, Settings, User, type LucideIcon } from "lucide-react";
 import { useSession } from "@/app/lib/auth-client";
 import { useNotifications } from "@/app/lib/use-notifications";
 import { cn } from "@/lib/utils";
 
 /**
  * The desktop counterpart of {@link BottomNav}, laid out like Bluesky's: a
- * column to the left of the page holding Home, Notifications and Profile. From
+ * column to the left of the page holding Home, Notifications, Profile and
+ * Settings. From
  * `md` it is a rail of icons; from `xl`, where there is room, each icon gets
  * its label. The page you are on shows in bold with a filled icon. Renders only
  * for a signed-in user, as the bottom nav does.
@@ -58,6 +59,15 @@ export function SideNav() {
           <User className="size-6" />
         )}
       </NavItem>
+      <NavItem
+        href="/settings"
+        label="Settings"
+        icon={Settings}
+        active={pathname === "/settings"}
+        // A filled gear is a solid blob; the active state is the bold label
+        // and a thicker stroke instead.
+        fill={false}
+      />
     </nav>
   );
 }
@@ -68,6 +78,7 @@ function NavItem({
   icon: Icon,
   active,
   badge = 0,
+  fill = true,
   onClick,
   children,
 }: {
@@ -76,6 +87,8 @@ function NavItem({
   icon?: LucideIcon;
   active: boolean;
   badge?: number;
+  /** Whether the active icon is drawn filled. */
+  fill?: boolean;
   onClick?: () => void;
   /** Drawn in place of `icon`, e.g. the profile picture. */
   children?: React.ReactNode;
@@ -92,7 +105,11 @@ function NavItem({
       <span className="relative flex size-6 shrink-0 items-center justify-center">
         {children ??
           (Icon && (
-            <Icon className="size-6" fill={active ? "currentColor" : "none"} />
+            <Icon
+              className="size-6"
+              fill={active && fill ? "currentColor" : "none"}
+              strokeWidth={active && !fill ? 2.5 : 2}
+            />
           ))}
         {badge > 0 && (
           <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-medium text-white">

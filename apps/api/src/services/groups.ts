@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, isNull, like, lt } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, like, lt } from "drizzle-orm";
 import {
   comments,
   joinRequests,
@@ -21,6 +21,7 @@ import type {
   LikeResult,
   MemberSearchResult,
   MyPendingPost,
+  PendingJoinRequest,
   PendingPost,
   PollVoteResult,
   SharePostResult,
@@ -36,6 +37,12 @@ import {
   unvotedPollResults,
 } from "@groupss/shared/poll";
 import { groupTopic } from "@groupss/shared/realtime";
+import {
+  canChangeRole,
+  canKick,
+  isModerator,
+  type AssignableRole,
+} from "@groupss/shared/roles";
 import { auth } from "../auth";
 import { db } from "../db";
 import { fail, type Viewer } from "../http";
@@ -113,6 +120,45 @@ async function findMembership(headers: Headers, groupId: string, userId: string)
     // Not a member — the lookup itself is refused.
   }
   return memberResult?.members.find((m) => m.userId === userId);
+}
+
+/** The role `userId` holds in `groupId`, or null when they aren't in it. */
+async function roleIn(groupId: string, userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ role: memberTable.role })
+    .from(memberTable)
+    .where(
+      and(
+        eq(memberTable.organizationId, groupId),
+        eq(memberTable.userId, userId),
+      ),
+    );
+  return row?.role ?? null;
+}
+
+/** Stops the request unless `userId` is an admin or subadmin of `groupId`. */
+async function requireModerator(
+  groupId: string,
+  userId: string,
+  message: string,
+): Promise<void> {
+  if (!isModerator(await roleIn(groupId, userId))) {
+    fail(403, message);
+  }
+}
+
+/** A member row of `groupId` by its id, or a 404. */
+async function findGroupMember(groupId: string, memberId: string) {
+  const [row] = await db
+    .select({ userId: memberTable.userId, role: memberTable.role })
+    .from(memberTable)
+    .where(
+      and(eq(memberTable.id, memberId), eq(memberTable.organizationId, groupId)),
+    );
+  if (!row) {
+    fail(404, "Member not found");
+  }
+  return row;
 }
 
 /**
@@ -355,6 +401,126 @@ export async function getApprovedPosts(
   return { posts: feed, nextCursor };
 }
 
+// ---- Moderation queues ------------------------------------------------------
+// Read by the group page on load and, on their own, by the group menu, which
+// fetches a queue when it is opened.
+
+/** People waiting to be let into `groupId`, oldest first. */
+async function queryJoinRequests(groupId: string): Promise<PendingJoinRequest[]> {
+  return db
+    .select({
+      id: joinRequests.id,
+      userId: joinRequests.userId,
+      userName: user.name,
+      userImage: user.image,
+      createdAt: joinRequests.createdAt,
+    })
+    .from(joinRequests)
+    .where(eq(joinRequests.groupId, groupId))
+    .leftJoin(user, eq(joinRequests.userId, user.id))
+    .orderBy(asc(joinRequests.createdAt));
+}
+
+/** Every post in `groupId` awaiting approval, oldest first. */
+async function queryPendingPosts(groupId: string): Promise<PendingPost[]> {
+  const rows = await db
+    .select({
+      id: posts.id,
+      userId: posts.userId,
+      userName: user.name,
+      userImage: user.image,
+      content: posts.content,
+      images: posts.images,
+      videos: posts.videos,
+      linkPreview: posts.linkPreview,
+      poll: posts.poll,
+      createdAt: posts.createdAt,
+    })
+    .from(posts)
+    .where(and(eq(posts.groupId, groupId), eq(posts.status, "pending")))
+    .leftJoin(user, eq(posts.userId, user.id))
+    .orderBy(asc(posts.createdAt));
+
+  // A pending poll has no votes yet, so its choices are shown as written —
+  // moderation is about the question, not the tally.
+  return rows.map((p) => ({
+    ...p,
+    images: parseImages(p.images),
+    videos: parseVideos(p.videos),
+    linkPreview: parseLinkPreview(p.linkPreview),
+    poll: unvotedPollResults(p.poll),
+  }));
+}
+
+/** `userId`'s own posts in `groupId` awaiting approval, newest first. */
+async function queryMyPendingPosts(
+  groupId: string,
+  userId: string,
+): Promise<MyPendingPost[]> {
+  const rows = await db
+    .select({
+      id: posts.id,
+      content: posts.content,
+      images: posts.images,
+      videos: posts.videos,
+      poll: posts.poll,
+      createdAt: posts.createdAt,
+    })
+    .from(posts)
+    .where(
+      and(
+        eq(posts.groupId, groupId),
+        eq(posts.userId, userId),
+        eq(posts.status, "pending"),
+      ),
+    )
+    .orderBy(desc(posts.createdAt));
+
+  return rows.map((p) => ({
+    ...p,
+    images: parseImages(p.images),
+    videos: parseVideos(p.videos),
+    poll: unvotedPollResults(p.poll),
+  }));
+}
+
+/** The join-request queue. Admins and subadmins only. */
+export async function listJoinRequests(
+  viewer: Viewer,
+  groupId: string,
+): Promise<PendingJoinRequest[]> {
+  await requireModerator(
+    groupId,
+    viewer.id,
+    "Only the admin and subadmins can see join requests",
+  );
+  return queryJoinRequests(groupId);
+}
+
+/** The pending-post queue. Admins and subadmins only. */
+export async function listPendingPosts(
+  viewer: Viewer,
+  groupId: string,
+): Promise<PendingPost[]> {
+  await requireModerator(
+    groupId,
+    viewer.id,
+    "Only the admin and subadmins can see pending posts",
+  );
+  return queryPendingPosts(groupId);
+}
+
+/** The viewer's own posts still waiting for approval. Any member. */
+export async function listMyPendingPosts(
+  viewer: Viewer,
+  groupId: string,
+): Promise<MyPendingPost[]> {
+  if ((await roleIn(groupId, viewer.id)) === null) {
+    fail(403, "Not a member of this group");
+  }
+  return queryMyPendingPosts(groupId, viewer.id);
+}
+
 export async function getGroupPageData(
   viewer: Viewer,
   headers: Headers,
@@ -387,6 +553,9 @@ export async function getGroupPageData(
 
   const isPublicGroup = !meta?.isPrivate;
 
+  // Admins and subadmins both work the join-request and pending-post queues.
+  const canModerate = isModerator(currentMember?.role);
+
   // Fetch the current user's full profile (including Google photo URL)
   const [currentUserProfile] = await db
     .select({ image: user.image, handle: user.handle })
@@ -407,40 +576,8 @@ export async function getGroupPageData(
           ),
         );
 
-  const pendingRequests =
-    currentMember?.role === "admin"
-      ? await db
-          .select({
-            id: joinRequests.id,
-            userId: joinRequests.userId,
-            userName: user.name,
-            userImage: user.image,
-            createdAt: joinRequests.createdAt,
-          })
-          .from(joinRequests)
-          .where(eq(joinRequests.groupId, groupId))
-          .leftJoin(user, eq(joinRequests.userId, user.id))
-      : [];
-
-  const pendingPostRows =
-    currentMember?.role === "admin"
-      ? await db
-          .select({
-            id: posts.id,
-            userId: posts.userId,
-            userName: user.name,
-            userImage: user.image,
-            content: posts.content,
-            images: posts.images,
-            videos: posts.videos,
-            linkPreview: posts.linkPreview,
-            poll: posts.poll,
-            createdAt: posts.createdAt,
-          })
-          .from(posts)
-          .where(and(eq(posts.groupId, groupId), eq(posts.status, "pending")))
-          .leftJoin(user, eq(posts.userId, user.id))
-      : [];
+  const pendingRequests = canModerate ? await queryJoinRequests(groupId) : [];
+  const pendingPosts = canModerate ? await queryPendingPosts(groupId) : [];
 
   // Use getApprovedPosts for the initial page to get cursor-based pagination
   const { posts: approvedPosts, nextCursor } =
@@ -448,25 +585,8 @@ export async function getGroupPageData(
       ? await getApprovedPosts(viewer, groupId, undefined, 10)
       : { posts: [], nextCursor: null };
 
-  const myPendingRows = currentMember
-    ? await db
-        .select({
-          id: posts.id,
-          content: posts.content,
-          images: posts.images,
-          videos: posts.videos,
-          poll: posts.poll,
-          createdAt: posts.createdAt,
-        })
-        .from(posts)
-        .where(
-          and(
-            eq(posts.groupId, groupId),
-            eq(posts.userId, viewer.id),
-            eq(posts.status, "pending"),
-          ),
-        )
-        .orderBy(desc(posts.createdAt))
+  const myPendingPosts = currentMember
+    ? await queryMyPendingPosts(groupId, viewer.id)
     : [];
 
   const members = (orgResult?.members ?? []).map((m) => ({
@@ -475,23 +595,6 @@ export async function getGroupPageData(
     userName: m.user?.name ?? null,
     userImage: m.user?.image ?? null,
     role: m.role as string,
-  }));
-
-  // A pending poll has no votes yet, so its choices are shown as written —
-  // moderation is about the question, not the tally.
-  const pendingPosts: PendingPost[] = pendingPostRows.map((p) => ({
-    ...p,
-    images: parseImages(p.images),
-    videos: parseVideos(p.videos),
-    linkPreview: parseLinkPreview(p.linkPreview),
-    poll: unvotedPollResults(p.poll),
-  }));
-
-  const myPendingPosts: MyPendingPost[] = myPendingRows.map((p) => ({
-    ...p,
-    images: parseImages(p.images),
-    videos: parseVideos(p.videos),
-    poll: unvotedPollResults(p.poll),
   }));
 
   return {
@@ -584,11 +687,17 @@ export async function requestToJoin(
 }
 
 export async function handleJoinRequest(
-  _viewer: Viewer,
+  viewer: Viewer,
   groupId: string,
   requestId: string,
   action: "approve" | "reject",
 ): Promise<void> {
+  await requireModerator(
+    groupId,
+    viewer.id,
+    "Only the admin and subadmins can handle join requests",
+  );
+
   const [jr] = await db
     .select()
     .from(joinRequests)
@@ -650,10 +759,16 @@ export async function leaveGroup(viewer: Viewer, groupId: string): Promise<void>
 }
 
 export async function deleteGroup(
-  _viewer: Viewer,
+  viewer: Viewer,
   headers: Headers,
   groupId: string,
 ): Promise<void> {
+  // Checked up front: Better Auth refuses a non-admin too, but only after the
+  // posts below would already be gone.
+  if ((await roleIn(groupId, viewer.id)) !== "admin") {
+    fail(403, "Only the admin can delete the group");
+  }
+
   const groupPosts = await db
     .select({ id: posts.id, images: posts.images })
     .from(posts)
@@ -677,24 +792,56 @@ export async function deleteGroup(
   });
 }
 
+/**
+ * Removes a member from the group. The admin can remove subadmins and members;
+ * a subadmin, plain members only. Done here rather than through Better Auth's
+ * removeMember, which grants by permission alone and can't express that.
+ */
 export async function kickMember(
-  _viewer: Viewer,
-  headers: Headers,
+  viewer: Viewer,
   groupId: string,
   memberId: string,
 ): Promise<void> {
-  const result = await auth.api.removeMember({
-    headers,
-    body: {
-      organizationId: groupId,
-      memberIdOrEmail: memberId,
-    },
-  });
+  const target = await findGroupMember(groupId, memberId);
+  const actorRole = await roleIn(groupId, viewer.id);
 
-  const removedUserId = result?.member?.userId;
-  if (removedUserId) {
-    announceMembership(removedUserId, { groupId, joined: false });
+  if (!canKick(actorRole, target.role)) {
+    if (!isModerator(actorRole)) {
+      fail(403, "Only the admin and subadmins can remove members");
+    }
+    fail(
+      403,
+      target.role === "subadmin"
+        ? "Only the admin can remove a subadmin"
+        : "This member can't be removed",
+    );
   }
+
+  await db.delete(memberTable).where(eq(memberTable.id, memberId));
+
+  announceMembership(target.userId, { groupId, joined: false });
+}
+
+/**
+ * Makes a member a subadmin, or a subadmin a plain member again. Only the
+ * admin may, and the admin's own role is never changed this way.
+ */
+export async function setMemberRole(
+  viewer: Viewer,
+  groupId: string,
+  memberId: string,
+  role: AssignableRole,
+): Promise<void> {
+  const target = await findGroupMember(groupId, memberId);
+
+  if (!canChangeRole(await roleIn(groupId, viewer.id), target.role)) {
+    fail(403, "Only the admin can change a member's role");
+  }
+
+  await db
+    .update(memberTable)
+    .set({ role })
+    .where(eq(memberTable.id, memberId));
 }
 
 export async function updateGroupSettings(
@@ -867,16 +1014,15 @@ export async function createPost(
     fail(403, "Not a member");
   }
 
-  const isAdmin = currentMember.role === "admin";
-
-  // Admins always post directly; other members do too when the group is set to
-  // auto-approve posts, otherwise the post waits in the pending queue.
+  // Admins and subadmins always post directly; other members do too when the
+  // group is set to auto-approve posts, otherwise the post waits in the
+  // pending queue.
   const [orgRow] = await db
     .select({ metadata: organization.metadata })
     .from(organization)
     .where(eq(organization.id, groupId));
   const autoApprove = !!parseMetadata(orgRow?.metadata)?.autoApprovePosts;
-  const approved = isAdmin || autoApprove;
+  const approved = isModerator(currentMember.role) || autoApprove;
 
   const postId = newId();
   const imageUrls = await uploadPostImages(
@@ -992,11 +1138,17 @@ export async function votePoll(
 }
 
 export async function handlePostApproval(
-  _viewer: Viewer,
+  viewer: Viewer,
   groupId: string,
   postId: string,
   action: "approve" | "reject",
 ): Promise<void> {
+  await requireModerator(
+    groupId,
+    viewer.id,
+    "Only the admin and subadmins can moderate posts",
+  );
+
   const [post] = await db.select().from(posts).where(eq(posts.id, postId));
 
   if (!post || post.groupId !== groupId) {
@@ -1016,23 +1168,34 @@ export async function handlePostApproval(
 }
 
 export async function deletePost(
-  _viewer: Viewer,
+  viewer: Viewer,
   groupId: string,
   postId: string,
 ): Promise<void> {
   const [post] = await db
-    .select({ images: posts.images })
+    .select({ images: posts.images, userId: posts.userId })
     .from(posts)
     .where(and(eq(posts.id, postId), eq(posts.groupId, groupId)));
-  const commentImages = post ? await commentImageUrlsForPosts([postId]) : [];
+
+  if (!post) {
+    fail(404, "Post not found");
+  }
+
+  if (post.userId !== viewer.id) {
+    await requireModerator(
+      groupId,
+      viewer.id,
+      "You can only delete your own posts",
+    );
+  }
+
+  const commentImages = await commentImageUrlsForPosts([postId]);
 
   await db
     .delete(posts)
     .where(and(eq(posts.id, postId), eq(posts.groupId, groupId)));
 
-  if (post) {
-    await removeStoredFiles([...parseImages(post.images), ...commentImages]);
-  }
+  await removeStoredFiles([...parseImages(post.images), ...commentImages]);
 }
 
 export async function editPost(
@@ -1208,16 +1371,14 @@ export async function sharePost(
     fail(403, "Not a member");
   }
 
-  const isAdmin = currentMember.role === "admin";
-
-  // Mirror createPost: auto-approve for admins, and for members too when the
-  // group opts into it.
+  // Mirror createPost: auto-approve for admins and subadmins, and for members
+  // too when the group opts into it.
   const [orgRow] = await db
     .select({ metadata: organization.metadata })
     .from(organization)
     .where(eq(organization.id, groupId));
   const autoApprove = !!parseMetadata(orgRow?.metadata)?.autoApprovePosts;
-  const approved = isAdmin || autoApprove;
+  const approved = isModerator(currentMember.role) || autoApprove;
 
   const postId = newId();
   const imageUrls = await uploadPostImages(

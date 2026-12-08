@@ -8,6 +8,8 @@ import { PostList } from "./post-list";
 import { PostImages } from "./post-images";
 import { PostVideo } from "./post-video";
 import { PollBlock } from "./poll-block";
+import { useOnPostApproved } from "./group-feed-bridge";
+import { useIsMobile } from "@/components/ui/vaul-drawer";
 import {
   Tabs,
   TabsContent,
@@ -72,7 +74,7 @@ type PendingRequest = {
 
 export function PostsWrapper({
   groupId,
-  isAdmin,
+  canModerate,
   autoApprovePosts = false,
   currentUserId,
   currentUserName,
@@ -86,7 +88,11 @@ export function PostsWrapper({
   initialPendingRequests,
 }: {
   groupId: string;
-  isAdmin: boolean;
+  /**
+   * Admins and subadmins: they get the pending-post and join-request tabs,
+   * may delete any post, and their own posts skip the queue.
+   */
+  canModerate: boolean;
   /** When true, a member's post is approved on submit rather than queued. */
   autoApprovePosts?: boolean;
   currentUserId: string;
@@ -100,9 +106,11 @@ export function PostsWrapper({
   initialMyPendingPosts: MyPendingPost[];
   initialPendingRequests: PendingRequest[];
 }) {
-  // Whether *this* member's new post lands in the feed immediately. Admins
-  // always bypass the queue; everyone else does too when the group opts in.
-  const postsApproved = isAdmin || autoApprovePosts;
+  // Whether *this* member's new post lands in the feed immediately. Admins and
+  // subadmins always bypass the queue; everyone else does too when the group
+  // opts in.
+  const postsApproved = canModerate || autoApprovePosts;
+  const isMobile = useIsMobile();
   const [approvedPosts, setApprovedPosts] = useState(initialApprovedPosts);
   const [pendingPosts, setPendingPosts] = useState(initialPendingPosts);
   const [myPendingPosts, setMyPendingPosts] = useState(initialMyPendingPosts);
@@ -210,6 +218,33 @@ export function PostsWrapper({
       setMyPendingPosts(adopt);
     });
   };
+
+  // On mobile the queues live in the group menu; a post approved there joins
+  // the feed here just as one approved from the desktop tabs does.
+  useOnPostApproved((post) => {
+    setPendingPosts((prev) => prev.filter((p) => p.id !== post.id));
+    setApprovedPosts((prev) =>
+      prev.some((p) => p.id === post.id)
+        ? prev
+        : [
+            {
+              ...post,
+              userHandle: null,
+              likeCount: 0,
+              hasLiked: false,
+              commentCount: 0,
+              originalPostId: null,
+              origContent: null,
+              origImages: null,
+              origVideos: null,
+              origUserName: null,
+              origUserImage: null,
+              origCreatedAt: null,
+            },
+            ...prev,
+          ],
+    );
+  });
 
   const handleApprove = async (postId: string) => {
     const post = pendingPosts.find((p) => p.id === postId);
@@ -365,19 +400,54 @@ export function PostsWrapper({
     });
   };
 
+  const feed = (
+    <PostList
+      posts={approvedPosts}
+      currentUserId={currentUserId}
+      canModerate={canModerate}
+      groupId={groupId}
+      onDelete={handleDelete}
+      onEdit={handleEdit}
+      onShare={handleShare}
+      hasMore={cursor !== null}
+      loadingMore={loadingMore}
+      onLoadMore={handleLoadMore}
+      canVote={!viewOnly}
+    />
+  );
+
+  // On mobile the pending-post, join-request and "your pending posts" tabs
+  // move into the group menu at the top of the page, leaving just the feed.
+  if (isMobile) {
+    return (
+      <>
+        {!viewOnly && (
+          <PostComposer
+            groupId={groupId}
+            isAdmin={canModerate}
+            onOptimisticSubmit={handlePostSubmit}
+          />
+        )}
+        {feed}
+      </>
+    );
+  }
+
   return (
     <>
-      {!viewOnly && !isAdmin && (
+      {!viewOnly && !canModerate && (
         <PostComposer
           groupId={groupId}
-          isAdmin={isAdmin}
+          isAdmin={canModerate}
           onOptimisticSubmit={handlePostSubmit}
         />
       )}
 
-      {isAdmin ? (
+      {canModerate ? (
         <Tabs defaultValue="posts">
-          <TabsList className="bg-transparent w-full">
+          {/* Hidden below md by CSS as well, so a phone's first paint —
+              before useIsMobile has measured — shows no tab strip. */}
+          <TabsList className="hidden w-full bg-transparent md:flex">
             <TabsTrigger className="py-2.5" value="posts">
               Posts
             </TabsTrigger>
@@ -397,13 +467,13 @@ export function PostsWrapper({
             <TabsContent value="posts">
               <PostComposer
                 groupId={groupId}
-                isAdmin={isAdmin}
+                isAdmin={canModerate}
                 onOptimisticSubmit={handlePostSubmit}
               />
               <PostList
                 posts={approvedPosts}
                 currentUserId={currentUserId}
-                isAdmin={isAdmin}
+                canModerate={canModerate}
                 groupId={groupId}
                 onDelete={handleDelete}
                 onEdit={handleEdit}
@@ -440,7 +510,7 @@ export function PostsWrapper({
         </Tabs>
       ) : myPendingPosts.length > 0 ? (
         <Tabs defaultValue="posts">
-          <TabsList>
+          <TabsList className="hidden md:flex">
             <TabsTrigger value="posts">Posts</TabsTrigger>
             <TabsTrigger value="my-pending">
               Your pending posts ({myPendingPosts.length})
@@ -452,7 +522,7 @@ export function PostsWrapper({
               <PostList
                 posts={approvedPosts}
                 currentUserId={currentUserId}
-                isAdmin={isAdmin}
+                canModerate={canModerate}
                 groupId={groupId}
                 onDelete={handleDelete}
                 onEdit={handleEdit}
@@ -491,7 +561,7 @@ export function PostsWrapper({
         <PostList
           posts={approvedPosts}
           currentUserId={currentUserId}
-          isAdmin={isAdmin}
+          canModerate={canModerate}
           groupId={groupId}
               onDelete={handleDelete}
               onEdit={handleEdit}

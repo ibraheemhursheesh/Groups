@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Drawer } from "vaul";
+import { cn } from "@/lib/utils";
 
 const BREAKPOINT = 768;
 
@@ -168,9 +169,21 @@ type VaulDrawerProps = {
   onOpenChange: (open: boolean) => void;
   trigger?: React.ReactNode;
   children: React.ReactNode;
+  /**
+   * Always open at the tallest the sheet may be, rather than as tall as its
+   * content — for sheets whose content changes size (tabs), so they don't
+   * jump around. Taller content still scrolls.
+   */
+  fullHeight?: boolean;
 };
 
-export function VaulDrawer({ open, onOpenChange, trigger, children }: VaulDrawerProps) {
+export function VaulDrawer({
+  open,
+  onOpenChange,
+  trigger,
+  children,
+  fullHeight = false,
+}: VaulDrawerProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   useBackButtonClose(open, () => onOpenChange(false));
@@ -183,7 +196,13 @@ export function VaulDrawer({ open, onOpenChange, trigger, children }: VaulDrawer
         <Drawer.Overlay className="fixed inset-0 z-50 bg-black/40" />
         <Drawer.Content
           ref={sheetRef}
-          className="fixed bottom-(--keyboard-inset,0px) left-0 right-0 z-50 mt-24 flex max-h-[min(90dvh,calc(var(--visible-height,100dvh)_-_1.5rem))] flex-col rounded-t-[10px] bg-background outline-none"
+          // The height cap: 90% of the screen, or the part of it above the
+          // on-screen keyboard, whichever is less. `fullHeight` makes the cap
+          // the height too; keep the two expressions identical.
+          className={cn(
+            "fixed bottom-(--keyboard-inset,0px) left-0 right-0 z-50 mt-24 flex max-h-[min(90dvh,calc(var(--visible-height,100dvh)_-_1.5rem))] flex-col rounded-t-[10px] bg-background outline-none",
+            fullHeight && "h-[min(90dvh,calc(var(--visible-height,100dvh)_-_1.5rem))]",
+          )}
         >
           <Drawer.Handle className="mt-4 shrink-0 bg-muted" />
           {/* flex-1 + min-h-0 makes this the scroll boundary only once content

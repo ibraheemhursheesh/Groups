@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Bell, User } from "lucide-react";
+import { Home, Bell, Settings, User } from "lucide-react";
 import { useSession } from "@/app/lib/auth-client";
 import { useNotifications } from "@/app/lib/use-notifications";
 import { cn } from "@/lib/utils";
@@ -74,6 +74,14 @@ export function BottomNav() {
         ) : (
           <User className="size-6" />
         )}
+      </Link>
+
+      <Link
+        href="/settings"
+        className={itemClass(pathname === "/settings")}
+        aria-label="Settings"
+      >
+        <Settings className="size-6" />
       </Link>
     </nav>
   );

@@ -59,7 +59,7 @@ function renderList(posts: Post[]) {
     <PostList
       posts={posts}
       currentUserId="viewer-1"
-      isAdmin={false}
+      canModerate={false}
       groupId="group-1"
       onDelete={vi.fn()}
       onEdit={vi.fn()}

@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { PostImages } from "./post-images";
 import { LinkPreviewCard } from "@/components/link-preview-card";
 import type { LinkPreview } from "@groupss/shared/links";
@@ -11,7 +12,7 @@ type PendingPost = {
   id: string;
   userId: string;
   userName: string | null;
-  userHandle: string | null;
+  userHandle?: string | null;
   userImage: string | null;
   content: string;
   images: string[];
@@ -24,13 +25,15 @@ export function PendingPostsSection({
   posts,
   onApprove,
   onReject,
+  className,
 }: {
   posts: PendingPost[];
   onApprove: (postId: string) => Promise<void>;
   onReject: (postId: string) => Promise<void>;
+  className?: string;
 }) {
   return (
-    <div className="mb-6 rounded-xl border p-4">
+    <div className={cn("mb-6 rounded-xl border p-4", className)}>
       {/* <h3 className="mb-3 font-semibold">Pending posts ({posts.length})</h3> */}
       <ul className="space-y-3">
         {posts.map((post) => (
