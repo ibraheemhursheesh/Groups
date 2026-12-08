@@ -10,17 +10,23 @@ import {
 } from "react";
 import type { PendingPost } from "@groupss/shared/api-types";
 
-type Listener = (post: PendingPost) => void;
+/** Something a moderator decided outside the feed, in a menu or dialog. */
+export type QueueDecision =
+  | { kind: "post"; post: PendingPost; action: "approve" | "reject" }
+  | { kind: "join-request"; requestId: string };
+
+type Listener = (decision: QueueDecision) => void;
 
 const BridgeContext = createContext<{
   listener: React.RefObject<Listener | null>;
 } | null>(null);
 
 /**
- * Connects the group menu (top of the page) to the feed (PostsWrapper, further
- * down). The two sit in different branches of the server-rendered page, so a
- * post approved from the menu reaches the feed through here and shows up in
- * it straight away, as it does when approved from the desktop tabs.
+ * Connects the moderation queues opened from the top of the page (the mobile
+ * menu, the desktop settings dialog) to the feed further down (PostsWrapper).
+ * They sit in different branches of the server-rendered page, so a decision
+ * made up there reaches the feed through here: an approved post shows up in
+ * it straight away, and the feed's own queue tabs drop what was handled.
  */
 export function GroupFeedBridge({ children }: { children: React.ReactNode }) {
   const listener = useRef<Listener | null>(null);
@@ -30,15 +36,15 @@ export function GroupFeedBridge({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The feed's side: called with each post approved elsewhere on the page. */
-export function useOnPostApproved(onApproved: Listener) {
+/** The feed's side: called with each decision made elsewhere on the page. */
+export function useOnQueueDecision(onDecision: Listener) {
   const context = useContext(BridgeContext);
-  const latest = useRef(onApproved);
-  latest.current = onApproved;
+  const latest = useRef(onDecision);
+  latest.current = onDecision;
 
   useEffect(() => {
     if (!context) return;
-    const forward: Listener = (post) => latest.current(post);
+    const forward: Listener = (decision) => latest.current(decision);
     context.listener.current = forward;
     return () => {
       if (context.listener.current === forward) context.listener.current = null;
@@ -46,11 +52,11 @@ export function useOnPostApproved(onApproved: Listener) {
   }, [context]);
 }
 
-/** The menu's side: tells the feed a post was just approved. */
-export function useAnnouncePostApproved() {
+/** The queues' side: tells the feed what was just decided. */
+export function useAnnounceQueueDecision() {
   const context = useContext(BridgeContext);
   return useCallback(
-    (post: PendingPost) => context?.listener.current?.(post),
+    (decision: QueueDecision) => context?.listener.current?.(decision),
     [context],
   );
 }

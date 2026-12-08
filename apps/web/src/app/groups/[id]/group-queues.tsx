@@ -18,7 +18,7 @@ import { PendingRequestsSection } from "./pending-requests-section";
 import { PostImages } from "./post-images";
 import { PostVideo } from "./post-video";
 import { PollBlock } from "./poll-block";
-import { useAnnouncePostApproved } from "./group-feed-bridge";
+import { useAnnounceQueueDecision } from "./group-feed-bridge";
 
 /**
  * Loads a queue when the panel mounts — that is, each time the menu opens it —
@@ -70,13 +70,13 @@ function QueueStatus({
 export function PendingPostsPanel({ groupId }: { groupId: string }) {
   const load = useCallback(() => getPendingPosts(groupId), [groupId]);
   const { items, setItems, failed } = useQueue<PendingPost>(load);
-  const announceApproved = useAnnouncePostApproved();
+  const announce = useAnnounceQueueDecision();
 
   const decide = async (postId: string, action: "approve" | "reject") => {
     const post = items?.find((p) => p.id === postId);
     setItems((prev) => prev?.filter((p) => p.id !== postId) ?? null);
     await handlePostApproval(postId, groupId, action);
-    if (action === "approve" && post) announceApproved(post);
+    if (post) announce({ kind: "post", post, action });
   };
 
   return (
@@ -103,10 +103,12 @@ export function PendingPostsPanel({ groupId }: { groupId: string }) {
 export function JoinRequestsPanel({ groupId }: { groupId: string }) {
   const load = useCallback(() => getJoinRequests(groupId), [groupId]);
   const { items, setItems, failed } = useQueue<PendingJoinRequest>(load);
+  const announce = useAnnounceQueueDecision();
 
   const decide = async (requestId: string, action: "approve" | "reject") => {
     setItems((prev) => prev?.filter((r) => r.id !== requestId) ?? null);
     await handleJoinRequest(requestId, groupId, action);
+    announce({ kind: "join-request", requestId });
   };
 
   return (

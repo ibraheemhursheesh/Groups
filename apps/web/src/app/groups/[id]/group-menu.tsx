@@ -25,13 +25,10 @@ import {
   useDrawerSwipeGuard,
 } from "@/components/ui/vaul-drawer";
 import {
-  DeleteGroupButton,
-  GeneralSettingsFields,
-  PrivacySettingsFields,
   useGroupSettingsForm,
-  type GroupSettingsForm,
   type GroupSettingsProps,
-} from "./group-settings-dialog";
+} from "./group-settings-form";
+import { ADMIN_TABS, AdminTabBody, type AdminTab } from "./group-admin-tabs";
 import {
   JoinRequestsPanel,
   MyPendingPostsPanel,
@@ -105,7 +102,7 @@ function AdminDrawerBody({ settings }: { settings: GroupSettingsProps }) {
   const form = useGroupSettingsForm(settings);
   const swipeGuard = useDrawerSwipeGuard();
   const dragControls = useDragControls();
-  const [tab, setTab] = useState("settings");
+  const [tab, setTab] = useState<AdminTab>("settings");
   const tabListRef = useRef<HTMLDivElement>(null);
 
   // On a narrow phone the tab bar scrolls sideways; a swipe can land on a tab
@@ -123,7 +120,7 @@ function AdminDrawerBody({ settings }: { settings: GroupSettingsProps }) {
           stretch to its bottom edge however short the tab. */}
       <Tabs
         value={tab}
-        onValueChange={setTab}
+        onValueChange={(next) => setTab(next as AdminTab)}
         className="flex min-h-full flex-col"
       >
         {/* Pinned while the tab below it scrolls. The negative offsets undo
@@ -133,18 +130,11 @@ function AdminDrawerBody({ settings }: { settings: GroupSettingsProps }) {
             ref={tabListRef}
             className="h-auto justify-start gap-1 overflow-x-auto bg-transparent p-0 [scrollbar-width:none]"
           >
-            <TabsTrigger value="settings" className={tabTriggerClass}>
-              Settings
-            </TabsTrigger>
-            <TabsTrigger value="privacy" className={tabTriggerClass}>
-              Privacy
-            </TabsTrigger>
-            <TabsTrigger value="pending-posts" className={tabTriggerClass}>
-              Pending posts
-            </TabsTrigger>
-            <TabsTrigger value="join-requests" className={tabTriggerClass}>
-              Join requests
-            </TabsTrigger>
+            {ADMIN_TABS.map(({ value, label }) => (
+              <TabsTrigger key={value} value={value} className={tabTriggerClass}>
+                {label}
+              </TabsTrigger>
+            ))}
           </TabsList>
         </div>
 
@@ -170,48 +160,15 @@ function AdminDrawerBody({ settings }: { settings: GroupSettingsProps }) {
           className="flex-1 touch-pan-y"
         >
           <TabsPanels className="mt-0" dragControls={dragControls}>
-            <TabsContent value="settings" className="grid gap-4 pt-2">
-              <GeneralSettingsFields form={form} />
-              <SaveButton form={form} />
-            </TabsContent>
-
-            <TabsContent value="privacy" className="grid gap-4 pt-2">
-              <PrivacySettingsFields form={form} />
-              <SaveButton form={form} />
-              <hr className="border-t" />
-              <DeleteGroupButton
-                groupId={settings.groupId}
-                disabled={form.saving}
-              />
-            </TabsContent>
-
-            <TabsContent value="pending-posts" className="pt-2">
-              <PendingPostsPanel groupId={settings.groupId} />
-            </TabsContent>
-
-            <TabsContent value="join-requests" className="pt-2">
-              <JoinRequestsPanel groupId={settings.groupId} />
-            </TabsContent>
+            {ADMIN_TABS.map(({ value }) => (
+              <TabsContent key={value} value={value} className="pt-2">
+                <AdminTabBody tab={value} form={form} />
+              </TabsContent>
+            ))}
           </TabsPanels>
         </div>
       </Tabs>
     </>
-  );
-}
-
-function SaveButton({ form }: { form: GroupSettingsForm }) {
-  const [saved, setSaved] = useState(false);
-
-  return (
-    <Button
-      onClick={async () => {
-        await form.save();
-        setSaved(true);
-      }}
-      disabled={form.saving}
-    >
-      {form.saving ? "Saving..." : saved ? "Saved" : "Save"}
-    </Button>
   );
 }
 

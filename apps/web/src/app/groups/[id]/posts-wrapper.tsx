@@ -8,7 +8,7 @@ import { PostList } from "./post-list";
 import { PostImages } from "./post-images";
 import { PostVideo } from "./post-video";
 import { PollBlock } from "./poll-block";
-import { useOnPostApproved } from "./group-feed-bridge";
+import { useOnQueueDecision } from "./group-feed-bridge";
 import { useIsMobile } from "@/components/ui/vaul-drawer";
 import {
   Tabs,
@@ -219,10 +219,20 @@ export function PostsWrapper({
     });
   };
 
-  // On mobile the queues live in the group menu; a post approved there joins
-  // the feed here just as one approved from the desktop tabs does.
-  useOnPostApproved((post) => {
+  // The queues can also be worked from the top of the page (the mobile menu,
+  // the desktop settings dialog). What is decided there leaves this feed's
+  // queue tabs, and an approved post joins the feed, just as it would had it
+  // been approved from the tabs here.
+  useOnQueueDecision((decision) => {
+    if (decision.kind === "join-request") {
+      setPendingRequests((prev) =>
+        prev.filter((r) => r.id !== decision.requestId),
+      );
+      return;
+    }
+    const { post, action } = decision;
     setPendingPosts((prev) => prev.filter((p) => p.id !== post.id));
+    if (action !== "approve") return;
     setApprovedPosts((prev) =>
       prev.some((p) => p.id === post.id)
         ? prev
