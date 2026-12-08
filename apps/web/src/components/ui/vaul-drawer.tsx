@@ -53,6 +53,51 @@ export function useBackButtonClose(open: boolean, onClose: () => void) {
   }, [open]);
 }
 
+// How far a finger travels before its gesture counts as sideways or up-down.
+const AXIS_LOCK_DISTANCE = 6;
+
+/**
+ * Lets something that swipes sideways (a tab pager) live inside a drawer.
+ * vaul has no axis lock: it moves the sheet on any downward travel, so a
+ * slightly diagonal swipe between tabs would drag the drawer along with it.
+ * Spread the returned handlers on the element wrapping the swipeable area:
+ * each touch starts with vaul held off; once it has moved far enough to tell,
+ * a mostly vertical one is handed back to vaul (scrolling, or dragging the
+ * sheet closed) and a mostly horizontal one is left to the pager.
+ *
+ * vaul checks for `data-vaul-no-drag` on every move until it starts dragging,
+ * and these React handlers run before its own, which sit further up the tree.
+ */
+export function useDrawerSwipeGuard() {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const decided = useRef(false);
+
+  const release = (el: HTMLElement) => {
+    el.removeAttribute("data-vaul-no-drag");
+    start.current = null;
+    decided.current = false;
+  };
+
+  return {
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      start.current = { x: e.clientX, y: e.clientY };
+      decided.current = false;
+      e.currentTarget.setAttribute("data-vaul-no-drag", "");
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
+      if (!start.current || decided.current) return;
+      const dx = Math.abs(e.clientX - start.current.x);
+      const dy = Math.abs(e.clientY - start.current.y);
+      if (Math.max(dx, dy) < AXIS_LOCK_DISTANCE) return;
+      decided.current = true;
+      if (dy >= dx) e.currentTarget.removeAttribute("data-vaul-no-drag");
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => release(e.currentTarget),
+    onPointerCancel: (e: React.PointerEvent<HTMLElement>) =>
+      release(e.currentTarget),
+  };
+}
+
 const NON_TEXT_INPUT_TYPES = new Set([
   "button",
   "checkbox",

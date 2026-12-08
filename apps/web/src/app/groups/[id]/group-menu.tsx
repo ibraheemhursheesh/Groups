@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Drawer } from "vaul";
+import { useDragControls } from "motion/react";
 import { Clock, LogOut, MoreHorizontal, UserPlus } from "lucide-react";
 import { isModerator } from "@groupss/shared/roles";
 import { Button } from "@/components/ui/button";
@@ -11,8 +12,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { VaulDrawer, useBackButtonClose } from "@/components/ui/vaul-drawer";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsPanels,
+  TabsTrigger,
+} from "@/components/ui/tabs";
+import {
+  VaulDrawer,
+  useBackButtonClose,
+  useDrawerSwipeGuard,
+} from "@/components/ui/vaul-drawer";
 import {
   DeleteGroupButton,
   GeneralSettingsFields,
@@ -92,15 +103,36 @@ const tabTriggerClass =
 function AdminDrawerBody({ settings }: { settings: GroupSettingsProps }) {
   // One form behind both the Settings and Privacy tabs; see the hook.
   const form = useGroupSettingsForm(settings);
+  const swipeGuard = useDrawerSwipeGuard();
+  const dragControls = useDragControls();
+  const [tab, setTab] = useState("settings");
+  const tabListRef = useRef<HTMLDivElement>(null);
+
+  // On a narrow phone the tab bar scrolls sideways; a swipe can land on a tab
+  // that is off its edge, so bring the active one into view.
+  useEffect(() => {
+    tabListRef.current
+      ?.querySelector<HTMLElement>('[data-state="active"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  }, [tab]);
 
   return (
     <>
       <Drawer.Title className="sr-only">Manage group</Drawer.Title>
-      <Tabs defaultValue="settings">
+      {/* At least as tall as the drawer's body, so the swipe area below can
+          stretch to its bottom edge however short the tab. */}
+      <Tabs
+        value={tab}
+        onValueChange={setTab}
+        className="flex min-h-full flex-col"
+      >
         {/* Pinned while the tab below it scrolls. The negative offsets undo
             the drawer body's padding so the bar spans it edge to edge. */}
         <div className="sticky -top-4 z-10 -mx-4 -mt-4 bg-background px-4 pb-2 pt-4">
-          <TabsList className="h-auto justify-start gap-1 overflow-x-auto bg-transparent p-0 [scrollbar-width:none]">
+          <TabsList
+            ref={tabListRef}
+            className="h-auto justify-start gap-1 overflow-x-auto bg-transparent p-0 [scrollbar-width:none]"
+          >
             <TabsTrigger value="settings" className={tabTriggerClass}>
               Settings
             </TabsTrigger>
@@ -116,25 +148,52 @@ function AdminDrawerBody({ settings }: { settings: GroupSettingsProps }) {
           </TabsList>
         </div>
 
-        <TabsContent value="settings" className="grid gap-4 pt-2">
-          <GeneralSettingsFields form={form} />
-          <SaveButton form={form} />
-        </TabsContent>
+        {/* Swipe sideways between tabs, as on the home page. The guard keeps
+            vaul from dragging the drawer along with a sideways swipe; an
+            up-down one still scrolls, or closes the drawer from the top.
+            Every tab stays mounted as a slide, so both queues are fetched
+            as soon as the drawer opens. */}
+        <div
+          {...swipeGuard}
+          onPointerDown={(e) => {
+            swipeGuard.onPointerDown(e);
+            // The pager is only as tall as the tab on show, so a short tab
+            // (two pending posts) leaves empty drawer below it. This wrapper
+            // fills that space; a touch landing there drives the pager too.
+            // Touches on the pager itself are left to its own listener.
+            if (!(e.target as Element).closest('[data-slot="tabs-panels"]')) {
+              dragControls.start(e);
+            }
+          }}
+          // Like the pager row: the browser keeps vertical scrolling, and
+          // horizontal movement is left to the pager.
+          className="flex-1 touch-pan-y"
+        >
+          <TabsPanels className="mt-0" dragControls={dragControls}>
+            <TabsContent value="settings" className="grid gap-4 pt-2">
+              <GeneralSettingsFields form={form} />
+              <SaveButton form={form} />
+            </TabsContent>
 
-        <TabsContent value="privacy" className="grid gap-4 pt-2">
-          <PrivacySettingsFields form={form} />
-          <SaveButton form={form} />
-          <hr className="border-t" />
-          <DeleteGroupButton groupId={settings.groupId} disabled={form.saving} />
-        </TabsContent>
+            <TabsContent value="privacy" className="grid gap-4 pt-2">
+              <PrivacySettingsFields form={form} />
+              <SaveButton form={form} />
+              <hr className="border-t" />
+              <DeleteGroupButton
+                groupId={settings.groupId}
+                disabled={form.saving}
+              />
+            </TabsContent>
 
-        <TabsContent value="pending-posts" className="pt-2">
-          <PendingPostsPanel groupId={settings.groupId} />
-        </TabsContent>
+            <TabsContent value="pending-posts" className="pt-2">
+              <PendingPostsPanel groupId={settings.groupId} />
+            </TabsContent>
 
-        <TabsContent value="join-requests" className="pt-2">
-          <JoinRequestsPanel groupId={settings.groupId} />
-        </TabsContent>
+            <TabsContent value="join-requests" className="pt-2">
+              <JoinRequestsPanel groupId={settings.groupId} />
+            </TabsContent>
+          </TabsPanels>
+        </div>
       </Tabs>
     </>
   );
