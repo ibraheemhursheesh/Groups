@@ -1,4 +1,15 @@
-import { and, asc, count, desc, eq, inArray, isNull, like, lt } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lt,
+} from "drizzle-orm";
 import {
   comments,
   joinRequests,
@@ -24,6 +35,7 @@ import type {
   PendingJoinRequest,
   PendingPost,
   PollVoteResult,
+  PreviewPost,
   SharePostResult,
   VideoUploadTarget,
 } from "@groupss/shared/api-types";
@@ -65,6 +77,9 @@ import { env } from "../env";
 import { announceMembership, publish } from "../realtime/bus";
 
 const MAX_FEED_PAGE = 50;
+
+/** The most posts an admin may pick for the group's preview. */
+const MAX_PREVIEW_POSTS = 10;
 
 const slugFor = (name: string) =>
   name.trim().toLowerCase().replace(/\s+/g, "-") + "-" + newId().slice(0, 8);
@@ -260,6 +275,15 @@ export async function listHomeGroups(viewer: Viewer): Promise<HomeGroups> {
 
   const memberOrgIds = new Set(memberships.map((m) => m.organizationId));
 
+  const previewCounts = await db
+    .select({ groupId: posts.groupId, count: count() })
+    .from(posts)
+    .where(and(isNotNull(posts.previewPickedAt), eq(posts.status, "approved")))
+    .groupBy(posts.groupId);
+  const previewCountMap = new Map(
+    previewCounts.map((c) => [c.groupId, Number(c.count)]),
+  );
+
   const joined: HomeGroup[] = [];
   const discover: HomeGroup[] = [];
   for (const { metadata, ...org } of allOrgs) {
@@ -267,6 +291,10 @@ export async function listHomeGroups(viewer: Viewer): Promise<HomeGroups> {
     (memberOrgIds.has(org.id) ? joined : discover).push({
       ...org,
       description: typeof description === "string" ? description : "",
+      previewPostCount: Math.min(
+        previewCountMap.get(org.id) ?? 0,
+        MAX_PREVIEW_POSTS,
+      ),
     });
   }
 
@@ -303,6 +331,7 @@ export async function getApprovedPosts(
       createdAt: posts.createdAt,
       approvedAt: posts.approvedAt,
       originalPostId: posts.originalPostId,
+      previewPickedAt: posts.previewPickedAt,
     })
     .from(posts)
     .where(and(...conditions))
@@ -378,10 +407,11 @@ export async function getApprovedPosts(
 
   const pollResults = await loadPollResults(items, viewer.id);
 
-  const feed: FeedPost[] = items.map((p) => {
+  const feed: FeedPost[] = items.map(({ previewPickedAt, ...p }) => {
     const orig = p.originalPostId ? origPostMap.get(p.originalPostId) : null;
     return {
       ...p,
+      pickedForPreview: previewPickedAt !== null,
       images: parseImages(p.images),
       videos: parseVideos(p.videos),
       linkPreview: parseLinkPreview(p.linkPreview),
@@ -404,6 +434,143 @@ export async function getApprovedPosts(
     : null;
 
   return { posts: feed, nextCursor };
+}
+
+// ---- Group preview ----------------------------------------------------------
+// Posts the admin picks from the feed to show people previewing the group
+// (the drawer on the home page's Discover tab) before they join.
+
+/**
+ * The posts picked for `groupId`'s preview, in the order they were picked.
+ * Open to anyone signed in, members or not, private group or not: showing
+ * them to people outside the group is what the admin picked them for.
+ */
+export async function listPreviewPosts(groupId: string): Promise<PreviewPost[]> {
+  const rows = await db
+    .select({
+      id: posts.id,
+      userName: user.name,
+      userImage: user.image,
+      content: posts.content,
+      images: posts.images,
+      videos: posts.videos,
+      linkPreview: posts.linkPreview,
+      originalPostId: posts.originalPostId,
+      createdAt: posts.createdAt,
+    })
+    .from(posts)
+    .leftJoin(user, eq(posts.userId, user.id))
+    .where(
+      and(
+        eq(posts.groupId, groupId),
+        eq(posts.status, "approved"),
+        isNotNull(posts.previewPickedAt),
+      ),
+    )
+    .orderBy(asc(posts.previewPickedAt))
+    .limit(MAX_PREVIEW_POSTS);
+
+  // A share's card falls back on the post it quotes.
+  const sharedIds = rows
+    .map((p) => p.originalPostId)
+    .filter((id): id is string => id !== null);
+  const originals =
+    sharedIds.length > 0
+      ? await db
+          .select({
+            id: posts.id,
+            content: posts.content,
+            images: posts.images,
+            videos: posts.videos,
+            linkPreview: posts.linkPreview,
+          })
+          .from(posts)
+          .where(inArray(posts.id, sharedIds))
+      : [];
+  const originalMap = new Map(originals.map((o) => [o.id, o]));
+
+  const mediaOf = (p: {
+    images: string | null;
+    videos: string | null;
+    linkPreview: string | null;
+  }) => {
+    const videos = parseVideos(p.videos);
+    if (videos.length > 0) {
+      return { thumbnail: videos[0].poster ?? null, isVideo: true };
+    }
+    const image =
+      parseImages(p.images)[0] ?? parseLinkPreview(p.linkPreview)?.image ?? null;
+    return image ? { thumbnail: image, isVideo: false } : null;
+  };
+
+  return rows.map((p) => {
+    const orig = p.originalPostId ? originalMap.get(p.originalPostId) : undefined;
+    const media = mediaOf(p) ??
+      (orig && mediaOf(orig)) ?? { thumbnail: null, isVideo: false };
+    return {
+      id: p.id,
+      userName: p.userName,
+      userImage: p.userImage,
+      content: p.content || orig?.content || "",
+      ...media,
+      createdAt: p.createdAt,
+    };
+  });
+}
+
+/**
+ * Adds a post to `groupId`'s preview, or takes it out. The admin's alone, like
+ * the group's other settings. Adding one already there, or removing one that
+ * isn't, changes nothing.
+ */
+export async function setPostInPreview(
+  viewer: Viewer,
+  groupId: string,
+  postId: string,
+  picked: boolean,
+): Promise<void> {
+  if ((await roleIn(groupId, viewer.id)) !== "admin") {
+    fail(403, "Only the group admin can choose the preview's posts");
+  }
+
+  const [post] = await db
+    .select({ status: posts.status, previewPickedAt: posts.previewPickedAt })
+    .from(posts)
+    .where(and(eq(posts.id, postId), eq(posts.groupId, groupId)));
+  if (!post) {
+    fail(404, "Post not found");
+  }
+
+  if (!picked) {
+    if (post.previewPickedAt) {
+      await db
+        .update(posts)
+        .set({ previewPickedAt: null })
+        .where(eq(posts.id, postId));
+    }
+    return;
+  }
+
+  if (post.previewPickedAt) return;
+  if (post.status !== "approved") {
+    fail(400, "Only published posts can go in the preview");
+  }
+
+  const [{ picks }] = await db
+    .select({ picks: count() })
+    .from(posts)
+    .where(and(eq(posts.groupId, groupId), isNotNull(posts.previewPickedAt)));
+  if (Number(picks) >= MAX_PREVIEW_POSTS) {
+    fail(
+      409,
+      `The preview already has ${MAX_PREVIEW_POSTS} posts. Remove one in the group's settings first.`,
+    );
+  }
+
+  await db
+    .update(posts)
+    .set({ previewPickedAt: new Date() })
+    .where(eq(posts.id, postId));
 }
 
 // ---- Moderation queues ------------------------------------------------------

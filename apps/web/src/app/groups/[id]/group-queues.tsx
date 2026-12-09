@@ -1,18 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { X } from "lucide-react";
 import type {
   MyPendingPost,
   PendingJoinRequest,
   PendingPost,
+  PreviewPost,
 } from "@groupss/shared/api-types";
 import {
   getJoinRequests,
   getMyPendingPosts,
   getPendingPosts,
+  getPreviewPosts,
   handleJoinRequest,
   handlePostApproval,
+  removePreviewPost,
 } from "@/lib/api/browser";
+import { PreviewPostCard } from "@/components/preview-post-card";
 import { PendingPostsSection } from "./pending-posts-section";
 import { PendingRequestsSection } from "./pending-requests-section";
 import { PostImages } from "./post-images";
@@ -126,6 +131,62 @@ export function JoinRequestsPanel({ groupId }: { groupId: string }) {
           onReject={(id) => decide(id, "reject")}
           className="border-0 p-0"
         />
+      )}
+    </>
+  );
+}
+
+/**
+ * The posts the admin picked for the group's preview, as people previewing
+ * the group see them, each with a button to take it out. Posts go in from
+ * their own menu in the feed, not from here.
+ */
+export function PreviewPostsPanel({ groupId }: { groupId: string }) {
+  const load = useCallback(() => getPreviewPosts(groupId), [groupId]);
+  const { items, setItems, failed } = useQueue<PreviewPost>(load);
+  const announce = useAnnounceQueueDecision();
+
+  const remove = async (postId: string) => {
+    setItems((prev) => prev?.filter((p) => p.id !== postId) ?? null);
+    try {
+      await removePreviewPost(postId, groupId);
+      // The feed's menu for this post offers to add it again.
+      announce({ kind: "preview-removed", postId });
+    } catch {
+      // Put back whatever the server still has.
+      load().then(setItems, () => {});
+    }
+  };
+
+  return (
+    <>
+      <p className="mb-4 text-sm text-muted-foreground">
+        Anyone looking at the group before joining sees these, even if the
+        group is private.
+      </p>
+      <QueueStatus
+        failed={failed}
+        loading={items === null}
+        empty={items?.length === 0}
+        emptyText="No posts picked yet. Choose “Show in group preview” from a post's ⋯ menu."
+      />
+      {items && items.length > 0 && (
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {items.map((post) => (
+            <li key={post.id} className="flex">
+              <PreviewPostCard post={post} className="w-full">
+                <button
+                  type="button"
+                  onClick={() => remove(post.id)}
+                  aria-label="Remove from group preview"
+                  className="flex size-7 items-center justify-center rounded-full bg-background/90 shadow-sm ring-1 ring-border transition hover:bg-background"
+                >
+                  <X className="size-4" />
+                </button>
+              </PreviewPostCard>
+            </li>
+          ))}
+        </ul>
       )}
     </>
   );

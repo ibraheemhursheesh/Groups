@@ -1,33 +1,52 @@
+import { sql } from "drizzle-orm";
 import { integer, pgTable, varchar } from "drizzle-orm/pg-core";
 import * as t from "drizzle-orm/pg-core";
 
-export const posts = pgTable("posts", {
-  id: t.text("id").primaryKey(),
-  groupId: t.text("group_id").notNull(),
-  userId: t
-    .text("user_id")
-    .notNull()
-    .references(() => user.id, { onDelete: "cascade" }),
-  content: t.text("content").notNull(),
-  images: t.text("images"),
-  // Video attachments as JSON: an array of objects carrying the upload's public
-  // URL, transcode status, and (once transcoded) the HLS playlist. A post holds
-  // either images or videos, never both. See `parseVideos` in lib/media.
-  videos: t.text("videos"),
-  // The Open Graph card for the first link in the post, as JSON. Snapshotted
-  // at write time so a feed never has to fetch anything to render.
-  linkPreview: t.text("link_preview"),
-  // The poll's choices as JSON, or null on an ordinary post. The question is
-  // the post's own `content`, so a poll reads, truncates and links like any
-  // other post. Votes live in `pollVotes` — no running tally is kept here.
-  poll: t.text("poll"),
-  status: t.text("status").notNull(),
-  createdAt: t
-    .timestamp("created_at", { precision: 6, withTimezone: true })
-    .notNull(),
-  approvedAt: t.timestamp("approved_at", { precision: 6, withTimezone: true }),
-  originalPostId: t.text("original_post_id"),
-});
+export const posts = pgTable(
+  "posts",
+  {
+    id: t.text("id").primaryKey(),
+    groupId: t.text("group_id").notNull(),
+    userId: t
+      .text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    content: t.text("content").notNull(),
+    images: t.text("images"),
+    // Video attachments as JSON: an array of objects carrying the upload's public
+    // URL, transcode status, and (once transcoded) the HLS playlist. A post holds
+    // either images or videos, never both. See `parseVideos` in lib/media.
+    videos: t.text("videos"),
+    // The Open Graph card for the first link in the post, as JSON. Snapshotted
+    // at write time so a feed never has to fetch anything to render.
+    linkPreview: t.text("link_preview"),
+    // The poll's choices as JSON, or null on an ordinary post. The question is
+    // the post's own `content`, so a poll reads, truncates and links like any
+    // other post. Votes live in `pollVotes` — no running tally is kept here.
+    poll: t.text("poll"),
+    status: t.text("status").notNull(),
+    createdAt: t
+      .timestamp("created_at", { precision: 6, withTimezone: true })
+      .notNull(),
+    approvedAt: t.timestamp("approved_at", { precision: 6, withTimezone: true }),
+    originalPostId: t.text("original_post_id"),
+    // When the group's admin picked this post to show people previewing the
+    // group before joining; null when it isn't picked. The preview lists picks
+    // oldest first, and a deleted post leaves the preview with its row.
+    previewPickedAt: t.timestamp("preview_picked_at", {
+      precision: 6,
+      withTimezone: true,
+    }),
+  },
+  // Few posts are ever picked, so the index holds only those: it serves both
+  // a group's preview and the per-group counts on the home page.
+  (table) => [
+    t
+      .index("posts_group_id_preview_picked_at_idx")
+      .on(table.groupId, table.previewPickedAt)
+      .where(sql`${table.previewPickedAt} is not null`),
+  ],
+);
 
 export const likes = pgTable(
   "likes",

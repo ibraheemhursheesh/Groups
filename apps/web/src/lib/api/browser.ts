@@ -13,6 +13,7 @@ const api = createEndpoints(
 
 export const {
   acknowledgeNotification,
+  addPreviewPost,
   checkHandleAvailability,
   createComment,
   createGroup,
@@ -29,6 +30,7 @@ export const {
   getMyPendingPosts,
   getNotifications,
   getPendingPosts,
+  getPreviewPosts,
   getProfilePosts,
   getReplies,
   handleJoinRequest,
@@ -36,6 +38,7 @@ export const {
   kickMember,
   leaveGroup,
   markNotificationsRead,
+  removePreviewPost,
   requestToJoin,
   searchGroupMembers,
   seedTestAccounts,

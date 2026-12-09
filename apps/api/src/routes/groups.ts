@@ -15,9 +15,11 @@ import {
   listJoinRequests,
   listMyPendingPosts,
   listPendingPosts,
+  listPreviewPosts,
   requestToJoin,
   searchGroupMembers,
   setMemberRole,
+  setPostInPreview,
   sharePost,
   updateGroupSettings,
 } from "../services/groups";
@@ -119,6 +121,32 @@ export const groupRoutes = new Hono<AppEnv>()
       viewerOf(c),
       c.req.param("groupId"),
       c.req.param("memberId"),
+    );
+    return c.body(null, 204);
+  })
+
+  // ---- Preview -------------------------------------------------------------
+
+  .get("/:groupId/preview-posts", async (c) => {
+    return c.json(await listPreviewPosts(c.req.param("groupId")));
+  })
+
+  .put("/:groupId/preview-posts/:postId", async (c) => {
+    await setPostInPreview(
+      viewerOf(c),
+      c.req.param("groupId"),
+      c.req.param("postId"),
+      true,
+    );
+    return c.body(null, 204);
+  })
+
+  .delete("/:groupId/preview-posts/:postId", async (c) => {
+    await setPostInPreview(
+      viewerOf(c),
+      c.req.param("groupId"),
+      c.req.param("postId"),
+      false,
     );
     return c.body(null, 204);
   })

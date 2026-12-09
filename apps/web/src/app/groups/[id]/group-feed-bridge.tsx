@@ -13,7 +13,9 @@ import type { PendingPost } from "@groupss/shared/api-types";
 /** Something a moderator decided outside the feed, in a menu or dialog. */
 export type QueueDecision =
   | { kind: "post"; post: PendingPost; action: "approve" | "reject" }
-  | { kind: "join-request"; requestId: string };
+  | { kind: "join-request"; requestId: string }
+  /** The admin took a post out of the group's preview in its settings. */
+  | { kind: "preview-removed"; postId: string };
 
 type Listener = (decision: QueueDecision) => void;
 
@@ -26,7 +28,8 @@ const BridgeContext = createContext<{
  * menu, the desktop settings dialog) to the feed further down (PostsWrapper).
  * They sit in different branches of the server-rendered page, so a decision
  * made up there reaches the feed through here: an approved post shows up in
- * it straight away, and the feed's own queue tabs drop what was handled.
+ * it straight away, the feed's own queue tabs drop what was handled, and a
+ * post taken out of the preview offers to go back in from its menu.
  */
 export function GroupFeedBridge({ children }: { children: React.ReactNode }) {
   const listener = useRef<Listener | null>(null);

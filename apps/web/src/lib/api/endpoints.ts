@@ -17,6 +17,7 @@ import type {
   PendingPost,
   PollVoteResult,
   PostPageData,
+  PreviewPost,
   ProfilePostsPage,
   ProfileSummary,
   Session,
@@ -105,6 +106,23 @@ export function createEndpoints(api: Requester) {
       api.get<MemberSearchResult[]>(
         `/api/groups/${seg(groupId)}/members/search`,
         { q: query },
+      ),
+
+    // ---- Group preview -----------------------------------------------------
+
+    getPreviewPosts: (groupId: string) =>
+      api.get<PreviewPost[]>(`/api/groups/${seg(groupId)}/preview-posts`),
+
+    addPreviewPost: (postId: string, groupId: string) =>
+      api.send<void>(
+        "PUT",
+        `/api/groups/${seg(groupId)}/preview-posts/${seg(postId)}`,
+      ),
+
+    removePreviewPost: (postId: string, groupId: string) =>
+      api.send<void>(
+        "DELETE",
+        `/api/groups/${seg(groupId)}/preview-posts/${seg(postId)}`,
       ),
 
     // ---- Group posts -------------------------------------------------------

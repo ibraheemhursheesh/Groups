@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Drawer } from "vaul";
@@ -13,8 +13,14 @@ import {
   TabsPanels,
   TabsTrigger,
 } from "@/components/ui/tabs";
-import { VaulDrawer, useIsMobile } from "@/components/ui/vaul-drawer";
-import type { HomeGroup } from "@groupss/shared/api-types";
+import {
+  VaulDrawer,
+  useDrawerSwipeGuard,
+  useIsMobile,
+} from "@/components/ui/vaul-drawer";
+import { PreviewPostCard } from "@/components/preview-post-card";
+import { getPreviewPosts } from "@/lib/api/browser";
+import type { HomeGroup, PreviewPost } from "@groupss/shared/api-types";
 
 function GroupThumbnail({
   group,
@@ -83,8 +89,67 @@ function GroupList({
 }
 
 /**
+ * The posts the group's admin picked to show off the group, side by side in a
+ * row that scrolls sideways. Fetched when the drawer opens on the group;
+ * nothing at all when none were picked or they can't be loaded.
+ */
+function PreviewPostsRow({ group }: { group: HomeGroup }) {
+  const [posts, setPosts] = useState<PreviewPost[] | null>(null);
+  // Keeps vaul from dragging the sheet along with a slightly diagonal swipe
+  // through the row; an up-down one still scrolls or closes the drawer.
+  const swipeGuard = useDrawerSwipeGuard();
+  const expected = group.previewPostCount;
+
+  useEffect(() => {
+    if (expected === 0) return;
+    let live = true;
+    getPreviewPosts(group.id).then(
+      (loaded) => live && setPosts(loaded),
+      () => live && setPosts([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [group.id, expected]);
+
+  if (expected === 0 || posts?.length === 0) return null;
+
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-sm font-medium text-muted-foreground">
+        From the group
+      </h3>
+      {/* The negative margins undo the drawer body's padding, so cards
+          scroll out to the screen's edges. */}
+      <div
+        {...swipeGuard}
+        className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none]"
+      >
+        {posts
+          ? posts.map((post) => (
+              <PreviewPostCard
+                key={post.id}
+                post={post}
+                className="w-60 shrink-0 snap-start"
+              />
+            ))
+          : // As many placeholders as the home page said there are (up to
+            // what fits), so the sheet barely moves when the posts arrive.
+            Array.from({ length: Math.min(expected, 2) }, (_, i) => (
+              <div
+                key={i}
+                className="h-60 w-60 shrink-0 animate-pulse rounded-xl bg-muted"
+              />
+            ))}
+      </div>
+    </section>
+  );
+}
+
+/**
  * On mobile, a Discover group opens here first: its thumbnail, name and
- * description, with a button through to the group's page.
+ * description, any posts its admin picked to show, and a button through to
+ * the group's page.
  */
 function GroupPreviewDrawer({
   group,
@@ -128,7 +193,10 @@ function GroupPreviewDrawer({
               {group.description || "No description yet."}
             </Drawer.Description>
           </div>
-          {/* Pinned to the bottom of the sheet while a long description
+          {/* Keyed, so opening another group starts its own fetch. */}
+          <PreviewPostsRow key={group.id} group={group} />
+
+          {/* Pinned to the bottom of the sheet while what's above it
               scrolls. The negative offsets undo the drawer body's padding. */}
           <div className="sticky -bottom-4 -mx-4 bg-background px-4 pb-4 pt-2">
             <Button

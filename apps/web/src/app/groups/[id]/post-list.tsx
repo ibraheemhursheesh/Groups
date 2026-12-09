@@ -49,6 +49,8 @@ type Post = {
   origUserImage: string | null;
   origCreatedAt: Date | null;
   createdAt: Date;
+  /** Absent on a post made on this page, which no one has picked yet. */
+  pickedForPreview?: boolean;
 };
 
 export function PostList({
@@ -63,6 +65,7 @@ export function PostList({
   loadingMore,
   onLoadMore,
   canVote = true,
+  onTogglePreview,
 }: {
   posts: Post[];
   currentUserId: string;
@@ -84,6 +87,11 @@ export function PostList({
   onLoadMore?: () => void;
   /** False for a visitor browsing a public group they have not joined. */
   canVote?: boolean;
+  /**
+   * The admin only: puts a post in the group's preview or takes it out,
+   * offered from each post's menu. Rejects with the reason when refused.
+   */
+  onTogglePreview?: (postId: string, picked: boolean) => Promise<void>;
 }) {
   const router = useRouter();
   const listRef = useRef<HTMLDivElement>(null);
@@ -445,6 +453,16 @@ export function PostList({
                         </div>
                       </div>
                       <PostActionMenu
+                        // Not until the server has the post.
+                        preview={
+                          onTogglePreview && !post.id.startsWith("optimistic-")
+                            ? {
+                                picked: !!post.pickedForPreview,
+                                onToggle: () =>
+                                  onTogglePreview(post.id, !post.pickedForPreview),
+                              }
+                            : undefined
+                        }
                         postUrl={`/groups/${groupId}/post/${post.id}`}
                         canEdit={isOwner}
                         canDelete={canModerate || isOwner}

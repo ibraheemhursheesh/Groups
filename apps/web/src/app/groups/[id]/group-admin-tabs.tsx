@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   Clock,
+  Eye,
   Settings,
   ShieldCheck,
   UserPlus,
@@ -15,13 +16,22 @@ import {
   PrivacySettingsFields,
   type GroupSettingsForm,
 } from "./group-settings-form";
-import { JoinRequestsPanel, PendingPostsPanel } from "./group-queues";
+import {
+  JoinRequestsPanel,
+  PendingPostsPanel,
+  PreviewPostsPanel,
+} from "./group-queues";
 
 /**
  * What the admin manages from one place: the mobile menu's drawer lays these
  * out as swipeable pill tabs, the desktop settings dialog as a sidebar.
  */
-export type AdminTab = "settings" | "privacy" | "pending-posts" | "join-requests";
+export type AdminTab =
+  | "settings"
+  | "privacy"
+  | "preview-posts"
+  | "pending-posts"
+  | "join-requests";
 
 export const ADMIN_TABS: {
   value: AdminTab;
@@ -40,6 +50,13 @@ export const ADMIN_TABS: {
     label: "Privacy",
     icon: ShieldCheck,
     description: "Who can see the group, and how posts get published.",
+  },
+  {
+    value: "preview-posts",
+    label: "Preview posts",
+    icon: Eye,
+    description:
+      "Posts shown to people previewing the group before they join. Add one from any post's ⋯ menu.",
   },
   {
     value: "pending-posts",
@@ -84,6 +101,8 @@ export function AdminTabBody({
           <DeleteGroupButton groupId={form.groupId} disabled={form.saving} />
         </div>
       );
+    case "preview-posts":
+      return <PreviewPostsPanel groupId={form.groupId} />;
     case "pending-posts":
       return <PendingPostsPanel groupId={form.groupId} />;
     case "join-requests":

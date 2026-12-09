@@ -59,7 +59,7 @@ export async function getPostPage(
   viewer: Viewer,
   postId: string,
 ): Promise<PostPageData | null> {
-  const [post] = await db
+  const [row] = await db
     .select({
       id: posts.id,
       groupId: posts.groupId,
@@ -75,12 +75,14 @@ export async function getPostPage(
       createdAt: posts.createdAt,
       approvedAt: posts.approvedAt,
       originalPostId: posts.originalPostId,
+      previewPickedAt: posts.previewPickedAt,
     })
     .from(posts)
     .leftJoin(user, eq(posts.userId, user.id))
     .where(eq(posts.id, postId));
 
-  if (!post) return null;
+  if (!row) return null;
+  const { previewPickedAt, ...post } = row;
 
   const [pollResults, likeCount, [userLike], origPost, commentList, [profile]] =
     await Promise.all([
@@ -114,6 +116,7 @@ export async function getPostPage(
       origUserName: origPost?.userName ?? null,
       origUserImage: origPost?.userImage ?? null,
       origCreatedAt: origPost?.createdAt ?? null,
+      pickedForPreview: previewPickedAt !== null,
     },
     comments: commentList,
     currentUser: {

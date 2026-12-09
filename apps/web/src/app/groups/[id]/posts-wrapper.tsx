@@ -18,9 +18,11 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs";
 import {
+  addPreviewPost,
   createPost,
   handlePostApproval,
   deletePost,
+  removePreviewPost,
   editPost,
   getApprovedPosts,
   handleJoinRequest,
@@ -52,6 +54,7 @@ type Post = {
   origUserImage: string | null;
   origCreatedAt: Date | null;
   createdAt: Date;
+  pickedForPreview?: boolean;
 };
 
 type MyPendingPost = {
@@ -76,6 +79,7 @@ export function PostsWrapper({
   groupId,
   canModerate,
   queueTabs = true,
+  canPickForPreview = false,
   autoApprovePosts = false,
   currentUserId,
   currentUserName,
@@ -100,6 +104,11 @@ export function PostsWrapper({
    * instead; subadmins, who have no such dialog, keep them here.
    */
   queueTabs?: boolean;
+  /**
+   * The admin: each post's menu can put it in the group's preview, the posts
+   * shown to people thinking of joining.
+   */
+  canPickForPreview?: boolean;
   /** When true, a member's post is approved on submit rather than queued. */
   autoApprovePosts?: boolean;
   currentUserId: string;
@@ -231,6 +240,10 @@ export function PostsWrapper({
   // queue tabs, and an approved post joins the feed, just as it would had it
   // been approved from the tabs here.
   useOnQueueDecision((decision) => {
+    if (decision.kind === "preview-removed") {
+      setPickedForPreview(decision.postId, false);
+      return;
+    }
     if (decision.kind === "join-request") {
       setPendingRequests((prev) =>
         prev.filter((r) => r.id !== decision.requestId),
@@ -275,6 +288,20 @@ export function PostsWrapper({
   const handleReject = async (postId: string) => {
     setPendingPosts((prev) => prev.filter((p) => p.id !== postId));
     await handlePostApproval(postId, groupId, "reject");
+  };
+
+  const setPickedForPreview = (postId: string, picked: boolean) =>
+    setApprovedPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId ? { ...p, pickedForPreview: picked } : p,
+      ),
+    );
+
+  // Not optimistic: the server may refuse (the preview holds only so many),
+  // and the menu waits on this to show why.
+  const handleTogglePreview = async (postId: string, picked: boolean) => {
+    await (picked ? addPreviewPost : removePreviewPost)(postId, groupId);
+    setPickedForPreview(postId, picked);
   };
 
   const handleDelete = async (postId: string) => {
@@ -430,6 +457,9 @@ export function PostsWrapper({
       loadingMore={loadingMore}
       onLoadMore={handleLoadMore}
       canVote={!viewOnly}
+      // Only this feed needs it: the admin never gets the tabbed layouts
+      // below (their queues live in the settings dialog).
+      onTogglePreview={canPickForPreview ? handleTogglePreview : undefined}
     />
   );
 

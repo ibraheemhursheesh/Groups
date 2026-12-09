@@ -159,6 +159,7 @@ export default async function GroupPage({
               // The admin has the queues in the settings dialog; only
               // subadmins keep them as tabs above the desktop feed.
               queueTabs={!isAdmin}
+              canPickForPreview={isAdmin}
               autoApprovePosts={autoApprovePosts}
               currentUserId={currentMember.userId}
               currentUserName={(currentMember as any).user?.name || null}

@@ -58,8 +58,8 @@ function DialogBody({ settings }: { settings: GroupSettingsProps }) {
       <DialogHeader className="border-b px-5 py-4">
         <DialogTitle>Group settings</DialogTitle>
         <DialogDescription className="sr-only">
-          Manage this group&apos;s settings, privacy, pending posts and join
-          requests.
+          Manage this group&apos;s settings, privacy, preview posts, pending
+          posts and join requests.
         </DialogDescription>
       </DialogHeader>
 

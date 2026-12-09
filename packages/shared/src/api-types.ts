@@ -39,6 +39,11 @@ export type HomeGroup = {
   logo: string | null;
   /** From the group's metadata; "" when it has none. */
   description: string;
+  /**
+   * How many posts the admin picked for the group's preview, so the preview
+   * drawer can make room for them before they arrive.
+   */
+  previewPostCount: number;
 };
 
 export type HomeGroups = { joined: HomeGroup[]; discover: HomeGroup[] };
@@ -72,9 +77,28 @@ export type FeedPost = {
   origUserName: string | null;
   origUserImage: string | null;
   origCreatedAt: Date | null;
+  /** Whether the admin picked this post for the group's preview. */
+  pickedForPreview: boolean;
 };
 
 export type FeedPage = { posts: FeedPost[]; nextCursor: string | null };
+
+/**
+ * A post the admin picked to show people previewing the group, cut down to
+ * what a card in the preview needs. A share shows the post it quotes where it
+ * has nothing of its own.
+ */
+export type PreviewPost = {
+  id: string;
+  userName: string | null;
+  userImage: string | null;
+  content: string;
+  /** The first image, a video's poster, or a link card's image. */
+  thumbnail: string | null;
+  /** The post's media is a video, so the card marks the thumbnail as one. */
+  isVideo: boolean;
+  createdAt: Date;
+};
 
 /** A post waiting in the admin's moderation queue. */
 export type PendingPost = {
