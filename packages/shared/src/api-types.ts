@@ -37,6 +37,8 @@ export type HomeGroup = {
   id: string;
   name: string;
   logo: string | null;
+  /** From the group's metadata; "" when it has none. */
+  description: string;
 };
 
 export type HomeGroups = { joined: HomeGroup[]; discover: HomeGroup[] };

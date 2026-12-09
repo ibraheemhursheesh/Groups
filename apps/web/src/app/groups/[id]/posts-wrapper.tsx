@@ -75,6 +75,7 @@ type PendingRequest = {
 export function PostsWrapper({
   groupId,
   canModerate,
+  queueTabs = true,
   autoApprovePosts = false,
   currentUserId,
   currentUserName,
@@ -89,10 +90,16 @@ export function PostsWrapper({
 }: {
   groupId: string;
   /**
-   * Admins and subadmins: they get the pending-post and join-request tabs,
-   * may delete any post, and their own posts skip the queue.
+   * Admins and subadmins: they may delete any post, and their own posts skip
+   * the queue.
    */
   canModerate: boolean;
+  /**
+   * For moderators on desktop: whether the pending-post and join-request
+   * tabs sit above the feed. The admin's live in the settings dialog
+   * instead; subadmins, who have no such dialog, keep them here.
+   */
+  queueTabs?: boolean;
   /** When true, a member's post is approved on submit rather than queued. */
   autoApprovePosts?: boolean;
   currentUserId: string;
@@ -426,9 +433,10 @@ export function PostsWrapper({
     />
   );
 
-  // On mobile the pending-post, join-request and "your pending posts" tabs
-  // move into the group menu at the top of the page, leaving just the feed.
-  if (isMobile) {
+  // Just the feed, no tabs: on mobile the pending-post, join-request and "your
+  // pending posts" tabs move into the group menu at the top of the page, and
+  // the admin works the queues from the settings dialog on desktop too.
+  if (isMobile || (canModerate && !queueTabs)) {
     return (
       <>
         {!viewOnly && (

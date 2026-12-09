@@ -1,7 +1,11 @@
 "use client";
 
+import { useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Drawer } from "vaul";
 import { Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Tabs,
   TabsContent,
@@ -9,9 +13,42 @@ import {
   TabsPanels,
   TabsTrigger,
 } from "@/components/ui/tabs";
+import { VaulDrawer, useIsMobile } from "@/components/ui/vaul-drawer";
 import type { HomeGroup } from "@groupss/shared/api-types";
 
-function GroupList({ groups, empty }: { groups: HomeGroup[]; empty: string }) {
+function GroupThumbnail({
+  group,
+  className,
+}: {
+  group: HomeGroup;
+  className: string;
+}) {
+  return group.logo ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={group.logo}
+      alt=""
+      className={`aspect-video rounded-lg border object-cover ${className}`}
+    />
+  ) : (
+    <div
+      className={`flex aspect-video items-center justify-center rounded-lg border bg-muted text-muted-foreground ${className}`}
+    >
+      <Users className="size-6" />
+    </div>
+  );
+}
+
+function GroupList({
+  groups,
+  empty,
+  onPreview,
+}: {
+  groups: HomeGroup[];
+  empty: string;
+  /** When set, tapping a group calls this instead of opening its page. */
+  onPreview?: (group: HomeGroup) => void;
+}) {
   if (groups.length === 0) {
     return (
       <p className="py-12 text-center text-sm text-muted-foreground">{empty}</p>
@@ -22,28 +59,90 @@ function GroupList({ groups, empty }: { groups: HomeGroup[]; empty: string }) {
     <ul className="flex flex-col gap-1">
       {groups.map((group) => (
         <li key={group.id}>
-          {/* YouTube-style row: thumbnail on the left, title on the right. */}
+          {/* YouTube-style row: thumbnail on the left, title on the right.
+              Still a real link when previewing, so long-press and
+              open-in-new-tab keep working. */}
           <Link
             href={`/groups/${group.id}`}
+            onClick={
+              onPreview &&
+              ((e) => {
+                e.preventDefault();
+                onPreview(group);
+              })
+            }
             className="flex items-center gap-3 rounded-xl p-2 transition hover:bg-primary/5"
           >
-            {group.logo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={group.logo}
-                alt=""
-                className="aspect-video w-32 shrink-0 rounded-lg border object-cover sm:w-40"
-              />
-            ) : (
-              <div className="flex aspect-video w-32 shrink-0 items-center justify-center rounded-lg border bg-muted text-muted-foreground sm:w-40">
-                <Users className="size-6" />
-              </div>
-            )}
+            <GroupThumbnail group={group} className="w-32 shrink-0 sm:w-40" />
             <p className="min-w-0 flex-1 font-medium">{group.name}</p>
           </Link>
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * On mobile, a Discover group opens here first: its thumbnail, name and
+ * description, with a button through to the group's page.
+ */
+function GroupPreviewDrawer({
+  group,
+  open,
+  onOpenChange,
+}: {
+  group: HomeGroup | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+
+  const viewGroup = () => {
+    if (!group) return;
+    // Replace, not push: the open drawer has pushed a throwaway history entry
+    // (see useBackButtonClose), and the group page takes its place. Back from
+    // the group then lands on the home page, not on a ghost drawer entry. The
+    // drawer stays open until the page changes, rather than closing and
+    // leaving the list on screen while the group loads.
+    startTransition(() => router.replace(`/groups/${group.id}`));
+  };
+
+  return (
+    <VaulDrawer open={open} onOpenChange={onOpenChange}>
+      {/* Kept after closing, so the sheet doesn't empty as it slides away. */}
+      {group && (
+        <div className="flex flex-col gap-4">
+          <GroupThumbnail group={group} className="w-full" />
+          <div className="flex flex-col gap-1.5">
+            <Drawer.Title className="text-lg font-semibold">
+              {group.name}
+            </Drawer.Title>
+            <Drawer.Description
+              className={
+                group.description
+                  ? "whitespace-pre-line text-sm text-muted-foreground"
+                  : "text-sm italic text-muted-foreground"
+              }
+            >
+              {group.description || "No description yet."}
+            </Drawer.Description>
+          </div>
+          {/* Pinned to the bottom of the sheet while a long description
+              scrolls. The negative offsets undo the drawer body's padding. */}
+          <div className="sticky -bottom-4 -mx-4 bg-background px-4 pb-4 pt-2">
+            <Button
+              className="w-full"
+              size="lg"
+              disabled={isPending}
+              onClick={viewGroup}
+            >
+              {isPending ? "Opening…" : "View group"}
+            </Button>
+          </div>
+        </div>
+      )}
+    </VaulDrawer>
   );
 }
 
@@ -58,27 +157,47 @@ export function HomeGroups({
   joined: HomeGroup[];
   discover: HomeGroup[];
 }) {
-  return (
-    <Tabs defaultValue="joined">
-      <TabsList>
-        <TabsTrigger value="joined">My groups</TabsTrigger>
-        <TabsTrigger value="discover">Discover</TabsTrigger>
-      </TabsList>
+  const isMobile = useIsMobile();
+  const [preview, setPreview] = useState<HomeGroup | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
-      <TabsPanels>
-        <TabsContent value="joined">
-          <GroupList
-            groups={joined}
-            empty="You haven't joined any groups yet."
-          />
-        </TabsContent>
-        <TabsContent value="discover">
-          <GroupList
-            groups={discover}
-            empty="No other groups to join right now."
-          />
-        </TabsContent>
-      </TabsPanels>
-    </Tabs>
+  const openPreview = (group: HomeGroup) => {
+    setPreview(group);
+    setPreviewOpen(true);
+  };
+
+  return (
+    <>
+      <Tabs defaultValue="joined">
+        <TabsList>
+          <TabsTrigger value="joined">My groups</TabsTrigger>
+          <TabsTrigger value="discover">Discover</TabsTrigger>
+        </TabsList>
+
+        <TabsPanels>
+          <TabsContent value="joined">
+            <GroupList
+              groups={joined}
+              empty="You haven't joined any groups yet."
+            />
+          </TabsContent>
+          <TabsContent value="discover">
+            <GroupList
+              groups={discover}
+              empty="No other groups to join right now."
+              onPreview={isMobile ? openPreview : undefined}
+            />
+          </TabsContent>
+        </TabsPanels>
+      </Tabs>
+
+      {isMobile && (
+        <GroupPreviewDrawer
+          group={preview}
+          open={previewOpen}
+          onOpenChange={setPreviewOpen}
+        />
+      )}
+    </>
   );
 }

@@ -248,6 +248,7 @@ export async function listHomeGroups(viewer: Viewer): Promise<HomeGroups> {
       id: organization.id,
       name: organization.name,
       logo: organization.logo,
+      metadata: organization.metadata,
     })
     .from(organization)
     .orderBy(desc(organization.createdAt));
@@ -261,8 +262,12 @@ export async function listHomeGroups(viewer: Viewer): Promise<HomeGroups> {
 
   const joined: HomeGroup[] = [];
   const discover: HomeGroup[] = [];
-  for (const org of allOrgs) {
-    (memberOrgIds.has(org.id) ? joined : discover).push(org);
+  for (const { metadata, ...org } of allOrgs) {
+    const description = parseMetadata(metadata)?.description;
+    (memberOrgIds.has(org.id) ? joined : discover).push({
+      ...org,
+      description: typeof description === "string" ? description : "",
+    });
   }
 
   return { joined, discover };
