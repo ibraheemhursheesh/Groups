@@ -138,17 +138,52 @@ function Tabs({
 
 function TabsList({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.List>) {
+  const listRef = React.useRef<HTMLDivElement>(null)
+  const [indicator, setIndicator] = React.useState({ left: 0, width: 0 })
+
+  React.useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+
+    const update = () => {
+      const active = list.querySelector<HTMLElement>('[data-state="active"]')
+      if (!active) return
+      setIndicator({
+        left: active.offsetLeft,
+        width: active.offsetWidth,
+      })
+    }
+
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(list, { attributes: true, subtree: true, attributeFilter: ["data-state"] })
+    window.addEventListener("resize", update)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", update)
+    }
+  }, [])
+
   return (
     <TabsPrimitive.List
+      ref={listRef}
       data-slot="tabs-list"
       className={cn(
-        "inline-flex h-9 w-full items-center justify-start gap-2 rounded-lg bg-muted p-1 text-muted-foreground",
+        "relative inline-flex h-10 w-full items-center border-b border-border",
         className
       )}
       {...props}
-    />
+    >
+      {children}
+      <motion.div
+        className="absolute bottom-0 h-0.5 bg-foreground"
+        animate={{ left: indicator.left, width: indicator.width }}
+        transition={{ type: "spring", stiffness: 500, damping: 35 }}
+      />
+    </TabsPrimitive.List>
   )
 }
 
@@ -160,7 +195,7 @@ function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "inline-flex flex-1 items-center justify-center gap-1.5 px-4 pb-2.5 pt-2 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 text-muted-foreground data-[state=active]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}

@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { VaulDrawer, useIsMobile } from "@/components/ui/vaul-drawer";
 import { PostImages } from "./post-images";
-import { timeAgo } from "@/lib/utils";
+import { cn, containsArabic, timeAgo } from "@/lib/utils";
 
 type SharePostPreview = {
   userName: string | null;
@@ -79,7 +79,15 @@ export function ShareDialog({ originalPostId, originalPost, groupId, onShare }: 
           </span>
         </div>
         {originalPost.content && (
-          <p className="text-sm whitespace-pre-wrap">{originalPost.content}</p>
+          <p
+            dir="auto"
+            className={cn(
+              "text-sm whitespace-pre-wrap",
+              containsArabic(originalPost.content) && "font-arabic",
+            )}
+          >
+            {originalPost.content}
+          </p>
         )}
         {originalPost.images.length > 0 && (
           <div className="mt-2">

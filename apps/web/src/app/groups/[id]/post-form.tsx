@@ -1,5 +1,6 @@
 "use client";
 
+import { cn, containsArabic } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -68,6 +69,7 @@ function getCaretCoordinates(
     "borderTopWidth",
     "borderBottomWidth",
     "lineHeight",
+    "direction",
     "whiteSpace",
     "wordWrap",
     "overflowWrap",
@@ -91,11 +93,14 @@ function getCaretCoordinates(
   div.appendChild(span);
   document.body.appendChild(div);
 
-  const spanRect = span.getBoundingClientRect();
+  // The caret sits at the start of the span's first line box: its left edge
+  // in LTR text, its right edge in RTL.
+  const spanRect = span.getClientRects()[0] ?? span.getBoundingClientRect();
   const divRect = div.getBoundingClientRect();
+  const caretX = style.direction === "rtl" ? spanRect.right : spanRect.left;
 
   const top = spanRect.top - divRect.top - textarea.scrollTop;
-  const left = spanRect.left - divRect.left - textarea.scrollLeft;
+  const left = caretX - divRect.left - textarea.scrollLeft;
   const height = spanRect.height;
 
   document.body.removeChild(div);
@@ -431,7 +436,15 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
                 </div>
               )}
               <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">{member.name}</p>
+                <p
+                  dir="auto"
+                  className={cn(
+                    "truncate font-medium",
+                    containsArabic(member.name) && "font-arabic",
+                  )}
+                >
+                  {member.name}
+                </p>
                 <p className="truncate text-xs text-muted-foreground">
                   @{member.handle}
                 </p>

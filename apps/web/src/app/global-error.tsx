@@ -1,17 +1,19 @@
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
+// import * as Sentry from "@sentry/nextjs"; // Sentry disabled
 import NextError from "next/error";
-import { useEffect } from "react";
+// import { useEffect } from "react";
 
 export default function GlobalError({
   error,
 }: {
   error: Error & { digest?: string };
 }) {
-  useEffect(() => {
-    Sentry.captureException(error);
-  }, [error]);
+  // Sentry disabled
+  // useEffect(() => {
+  //   Sentry.captureException(error);
+  // }, [error]);
+  void error;
 
   return (
     <html lang="en">

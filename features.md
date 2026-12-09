@@ -29,3 +29,9 @@ subadmins can't change group name, privacy (public/private), whether posts need 
 the flow for how does a member become a subamdin
 
 in the memebers dialog the admin will be able to 
+
+posts in group preview with content different lines of text or images different dimensions!
+
+posts with one but could be different dimensions for each post
+post with multiple images, different dimensions for the same post
+

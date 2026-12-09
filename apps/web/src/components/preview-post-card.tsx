@@ -35,7 +35,7 @@ export function PreviewPostCard({
           <img
             src={post.userImage}
             alt=""
-            className="size-9 shrink-0 rounded-full object-cover"
+            className="size-11 shrink-0 rounded-full object-cover"
           />
         ) : (
           <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-muted-foreground">

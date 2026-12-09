@@ -102,6 +102,12 @@ export function createEndpoints(api: Requester) {
         { role },
       ),
 
+    transferOwnership: (memberId: string, groupId: string) =>
+      api.send<void>(
+        "POST",
+        `/api/groups/${seg(groupId)}/members/${seg(memberId)}/ownership`,
+      ),
+
     searchGroupMembers: (groupId: string, query: string) =>
       api.get<MemberSearchResult[]>(
         `/api/groups/${seg(groupId)}/members/search`,

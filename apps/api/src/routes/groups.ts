@@ -21,6 +21,7 @@ import {
   setMemberRole,
   setPostInPreview,
   sharePost,
+  transferOwnership,
   updateGroupSettings,
 } from "../services/groups";
 import { isAssignableRole } from "@groupss/shared/roles";
@@ -112,6 +113,15 @@ export const groupRoutes = new Hono<AppEnv>()
       c.req.param("groupId"),
       c.req.param("memberId"),
       role,
+    );
+    return c.body(null, 204);
+  })
+
+  .post("/:groupId/members/:memberId/ownership", async (c) => {
+    await transferOwnership(
+      viewerOf(c),
+      c.req.param("groupId"),
+      c.req.param("memberId"),
     );
     return c.body(null, 204);
   })

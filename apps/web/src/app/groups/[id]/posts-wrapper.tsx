@@ -1,5 +1,6 @@
 "use client";
 
+import { cn, containsArabic } from "@/lib/utils";
 import { useState, useTransition } from "react";
 import { PostComposer } from "./post-composer";
 import { PendingPostsSection } from "./pending-posts-section";
@@ -586,7 +587,15 @@ export function PostsWrapper({
               <div className="space-y-3">
                 {myPendingPosts.map((post) => (
                   <div key={post.id} className="rounded-lg bg-muted/50 p-4">
-                    <p className="text-sm">{post.content}</p>
+                    <p
+                      dir="auto"
+                      className={cn(
+                        "text-sm",
+                        containsArabic(post.content) && "font-arabic",
+                      )}
+                    >
+                      {post.content}
+                    </p>
                     {post.videos.length > 0 ? (
                       <div className="mt-2">
                         <PostVideo video={post.videos[0]} />

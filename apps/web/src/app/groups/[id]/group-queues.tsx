@@ -1,5 +1,6 @@
 "use client";
 
+import { cn, containsArabic } from "@/lib/utils";
 import { useCallback, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import type {
@@ -210,7 +211,13 @@ export function MyPendingPostsPanel({ groupId }: { groupId: string }) {
           {items.map((post) => (
             <li key={post.id} className="overflow-hidden rounded-lg bg-muted/50">
               {post.content && (
-                <p className="whitespace-pre-wrap px-4 pt-3 text-sm">
+                <p
+                  dir="auto"
+                  className={cn(
+                    "whitespace-pre-wrap px-4 pt-3 text-sm",
+                    containsArabic(post.content) && "font-arabic",
+                  )}
+                >
                   {post.content}
                 </p>
               )}

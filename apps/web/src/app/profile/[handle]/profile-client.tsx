@@ -1,5 +1,6 @@
 "use client";
 
+import { cn, containsArabic } from "@/lib/utils";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Camera, Pencil } from "lucide-react";
@@ -158,7 +159,13 @@ export function ProfileClient({
               autoFocus
             />
           ) : (
-            <h1 className="mt-4 text-xl font-semibold tracking-tight">
+            <h1
+              dir="auto"
+              className={cn(
+                "mt-4 text-xl font-semibold tracking-tight",
+                containsArabic(profile.name) && "font-arabic",
+              )}
+            >
               {profile.name}
             </h1>
           )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { cn, containsArabic } from "@/lib/utils";
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -62,7 +63,7 @@ function GroupList({
   }
 
   return (
-    <ul className="flex flex-col gap-1">
+    <ul className="flex flex-col ">
       {groups.map((group) => (
         <li key={group.id}>
           {/* YouTube-style row: thumbnail on the left, title on the right.
@@ -77,10 +78,18 @@ function GroupList({
                 onPreview(group);
               })
             }
-            className="flex items-center gap-3 rounded-xl p-2 transition hover:bg-primary/5"
+            className="flex items-start gap-3 rounded-xl p-1 pb-2 transition hover:bg-primary/5"
           >
-            <GroupThumbnail group={group} className="w-32 shrink-0 sm:w-40" />
-            <p className="min-w-0 flex-1 font-medium">{group.name}</p>
+            <GroupThumbnail group={group} className="w-40 shrink-0 sm:w-40" />
+            <p
+              dir="auto"
+              className={cn(
+                "min-w-0 flex-1 font-medium text-sm sm:text-base",
+                containsArabic(group.name) && "font-arabic",
+              )}
+            >
+              {group.name}
+            </p>
           </Link>
         </li>
       ))}
@@ -181,15 +190,25 @@ function GroupPreviewDrawer({
         <div className="flex flex-col gap-4">
           <GroupThumbnail group={group} className="w-full" />
           <div className="flex flex-col gap-1.5">
-            <Drawer.Title className="text-lg font-semibold">
+            <Drawer.Title
+              dir="auto"
+              className={cn(
+                "text-lg font-semibold",
+                containsArabic(group.name) && "font-arabic",
+              )}
+            >
               {group.name}
             </Drawer.Title>
             <Drawer.Description
-              className={
+              dir="auto"
+              className={cn(
                 group.description
                   ? "whitespace-pre-line text-sm text-muted-foreground"
-                  : "text-sm italic text-muted-foreground"
-              }
+                  : "text-sm italic text-muted-foreground",
+                group.description &&
+                  containsArabic(group.description) &&
+                  "font-arabic",
+              )}
             >
               {group.description || "No description yet."}
             </Drawer.Description>

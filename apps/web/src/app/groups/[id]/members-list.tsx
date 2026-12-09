@@ -1,8 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { MoreHorizontal, ShieldCheck, ShieldOff, UserMinus } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useRouter } from "next/navigation";
+import { Crown, MoreHorizontal, ShieldCheck, ShieldOff, UserMinus } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -11,11 +19,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { kickMember, setMemberRole } from "@/lib/api/browser";
+import { kickMember, setMemberRole, transferOwnership } from "@/lib/api/browser";
 import type { GroupMember } from "@groupss/shared/api-types";
 import {
   canChangeRole,
   canKick,
+  canTransferOwnership,
   roleRank,
   type AssignableRole,
 } from "@groupss/shared/roles";
@@ -38,8 +47,15 @@ export function MembersList({
   viewerRole: string;
   groupId: string;
 }) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Starts as the role the page was rendered with; a transfer hands it away
+  // here at once, before the refreshed page arrives.
+  const [myRole, setMyRole] = useState(viewerRole);
+  // The member the admin picked to hand the group to, awaiting confirmation.
+  const [transferTarget, setTransferTarget] = useState<GroupMember | null>(null);
+  const [transferring, setTransferring] = useState(false);
   // Admin first, then subadmins; within a role, the order the server sent.
   const [localMembers, setLocalMembers] = useState(() =>
     [...members].sort(byRole),
@@ -68,6 +84,38 @@ export function MembersList({
     } catch (e) {
       setLocalMembers(withRole(member.role));
       setError(errorMessage(e, "Couldn't change this member's role."));
+    }
+  };
+
+  // Not optimistic: handing the group away can't be undone by the one doing
+  // it, so nothing changes on screen until the server has agreed.
+  const handleTransfer = async () => {
+    if (!transferTarget) return;
+    const target = transferTarget;
+    setError(null);
+    setTransferring(true);
+    try {
+      await transferOwnership(target.id, groupId);
+      setLocalMembers((prev) =>
+        prev
+          .map((m) =>
+            m.id === target.id
+              ? { ...m, role: "admin" }
+              : m.userId === currentUserId
+                ? { ...m, role: "member" }
+                : m,
+          )
+          .sort(byRole),
+      );
+      setMyRole("member");
+      // Settings, the moderation tabs and the leave button all follow the role
+      // the server renders the page with.
+      router.refresh();
+    } catch (e) {
+      setError(errorMessage(e, "Couldn't transfer ownership."));
+    } finally {
+      setTransferring(false);
+      setTransferTarget(null);
     }
   };
 
@@ -128,8 +176,9 @@ export function MembersList({
           <ul className="max-h-80 space-y-2 overflow-y-auto">
             {localMembers.map((m) => {
               const isSelf = m.userId === currentUserId;
-              const mayChangeRole = !isSelf && canChangeRole(viewerRole, m.role);
-              const mayKick = !isSelf && canKick(viewerRole, m.role);
+              const mayChangeRole = !isSelf && canChangeRole(myRole, m.role);
+              const mayTransfer = !isSelf && canTransferOwnership(myRole, m.role);
+              const mayKick = !isSelf && canKick(myRole, m.role);
 
               return (
                 <li
@@ -155,7 +204,7 @@ export function MembersList({
                     <RoleBadge role={m.role} />
                   </div>
 
-                  {(mayChangeRole || mayKick) && (
+                  {(mayChangeRole || mayTransfer || mayKick) && (
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <Button
@@ -183,7 +232,15 @@ export function MembersList({
                               Make subadmin
                             </DropdownMenuItem>
                           ))}
-                        {mayChangeRole && mayKick && <DropdownMenuSeparator />}
+                        {mayTransfer && (
+                          <DropdownMenuItem onClick={() => setTransferTarget(m)}>
+                            <Crown />
+                            Transfer ownership
+                          </DropdownMenuItem>
+                        )}
+                        {(mayChangeRole || mayTransfer) && mayKick && (
+                          <DropdownMenuSeparator />
+                        )}
                         {mayKick && (
                           <DropdownMenuItem
                             variant="destructive"
@@ -200,6 +257,39 @@ export function MembersList({
               );
             })}
           </ul>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={transferTarget !== null}
+        onOpenChange={(next) => {
+          if (!next && !transferring) setTransferTarget(null);
+        }}
+      >
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>
+              Transfer ownership to {transferTarget?.userName || "this member"}?
+            </DialogTitle>
+            <DialogDescription>
+              They&apos;ll become the group&apos;s admin and you&apos;ll become a
+              regular member. You&apos;ll lose access to the group&apos;s
+              settings, and only the new admin can make you an admin or
+              subadmin again.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setTransferTarget(null)}
+              disabled={transferring}
+            >
+              Cancel
+            </Button>
+            <Button onClick={handleTransfer} disabled={transferring}>
+              {transferring ? "Transferring…" : "Transfer ownership"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

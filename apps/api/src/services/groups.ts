@@ -52,6 +52,7 @@ import { groupTopic } from "@groupss/shared/realtime";
 import {
   canChangeRole,
   canKick,
+  canTransferOwnership,
   isModerator,
   type AssignableRole,
 } from "@groupss/shared/roles";
@@ -909,7 +910,10 @@ export async function leaveGroup(viewer: Viewer, groupId: string): Promise<void>
   }
 
   if (memberRecord.role === "admin") {
-    fail(400, "Admins cannot leave. Delete the group instead.");
+    fail(
+      400,
+      "Admins cannot leave. Transfer ownership or delete the group instead.",
+    );
   }
 
   await db
@@ -1014,6 +1018,55 @@ export async function setMemberRole(
     .update(memberTable)
     .set({ role })
     .where(eq(memberTable.id, memberId));
+}
+
+/**
+ * Hands the group to another member, a subadmin or a plain one: they become
+ * the admin, and the caller, admin until now, becomes a plain member.
+ *
+ * One transaction, and the caller is demoted only if they are still the admin
+ * when it runs, so two transfers sent at once can't leave the group with two
+ * admins: the second waits on the first's row lock, then finds no admin row
+ * to demote and rolls back.
+ */
+export async function transferOwnership(
+  viewer: Viewer,
+  groupId: string,
+  memberId: string,
+): Promise<void> {
+  const target = await findGroupMember(groupId, memberId);
+
+  if (!canTransferOwnership(await roleIn(groupId, viewer.id), target.role)) {
+    fail(403, "Only the admin can transfer ownership of the group");
+  }
+
+  await db.transaction(async (tx) => {
+    const demoted = await tx
+      .update(memberTable)
+      .set({ role: "member" })
+      .where(
+        and(
+          eq(memberTable.organizationId, groupId),
+          eq(memberTable.userId, viewer.id),
+          eq(memberTable.role, "admin"),
+        ),
+      )
+      .returning({ id: memberTable.id });
+    if (demoted.length === 0) {
+      fail(409, "You are no longer this group's admin");
+    }
+
+    const promoted = await tx
+      .update(memberTable)
+      .set({ role: "admin" })
+      .where(
+        and(eq(memberTable.id, memberId), eq(memberTable.organizationId, groupId)),
+      )
+      .returning({ id: memberTable.id });
+    if (promoted.length === 0) {
+      fail(409, "That member is no longer in the group");
+    }
+  });
 }
 
 export async function updateGroupSettings(

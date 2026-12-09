@@ -47,6 +47,7 @@ export const {
   sharePost,
   toggleLikeComment,
   toggleLikePost,
+  transferOwnership,
   updateComment,
   updateGroupSettings,
   updateProfile,

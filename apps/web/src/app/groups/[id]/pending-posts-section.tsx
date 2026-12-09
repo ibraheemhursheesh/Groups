@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { cn, containsArabic } from "@/lib/utils";
 import { PostImages } from "./post-images";
 import { LinkPreviewCard } from "@/components/link-preview-card";
 import type { LinkPreview } from "@groupss/shared/links";
@@ -72,7 +72,13 @@ export function PendingPostsSection({
                 </Button>
               </div>
             </div>
-            <p className="px-4 pb-4 pt-2 text-sm whitespace-pre-wrap">
+            <p
+              dir="auto"
+              className={cn(
+                "px-4 pb-4 pt-2 text-sm whitespace-pre-wrap",
+                containsArabic(post.content) && "font-arabic",
+              )}
+            >
               {post.content}
             </p>
             <PostImages images={post.images} />

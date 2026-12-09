@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { XIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, containsArabic } from "@/lib/utils";
 import { hostOf, type LinkPreview } from "@groupss/shared/links";
 
 /**
@@ -49,12 +49,24 @@ export function LinkPreviewCard({
             {preview.siteName || hostOf(preview.url)}
           </p>
           {preview.title && (
-            <p className="mt-0.5 line-clamp-2 text-sm font-medium leading-snug">
+            <p
+              dir="auto"
+              className={cn(
+                "mt-0.5 line-clamp-2 text-sm font-medium leading-snug",
+                containsArabic(preview.title) && "font-arabic",
+              )}
+            >
               {preview.title}
             </p>
           )}
           {preview.description && (
-            <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+            <p
+              dir="auto"
+              className={cn(
+                "mt-1 line-clamp-2 text-xs text-muted-foreground",
+                containsArabic(preview.description) && "font-arabic",
+              )}
+            >
               {preview.description}
             </p>
           )}

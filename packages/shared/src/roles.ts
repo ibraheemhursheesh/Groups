@@ -3,9 +3,9 @@
  * (Better Auth's organization plugin); the API enforces these rules and the
  * web app reads the same ones to decide which controls to show.
  *
- * - `admin`: the group's creator. Everything a subadmin can do, plus the
- *   group's settings, deleting the group, and making members subadmins (and
- *   back), or kicking them.
+ * - `admin`: one per group, the creator until they hand it on. Everything a
+ *   subadmin can do, plus the group's settings, deleting the group, making
+ *   members subadmins (and back) or kicking them, and transferring ownership.
  * - `subadmin`: a moderator the admin appoints. Handles join requests,
  *   approves or rejects pending posts, deletes posts, and kicks plain members.
  *   Their own posts skip the approval queue.
@@ -41,6 +41,14 @@ export function canKick(actor: Role, target: Role): boolean {
 
 /** Only the admin promotes and demotes, and never their own role. */
 export const canChangeRole = (actor: Role, target: Role): boolean =>
+  actor === "admin" && (target === "subadmin" || target === "member");
+
+/**
+ * Whether the admin may hand the group to `target`, a subadmin or a plain
+ * member. The target becomes the admin and the old admin a plain member, so a
+ * group always has exactly one admin.
+ */
+export const canTransferOwnership = (actor: Role, target: Role): boolean =>
   actor === "admin" && (target === "subadmin" || target === "member");
 
 /** Sort key for member lists: admin, then subadmins, then everyone else. */

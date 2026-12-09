@@ -1,3 +1,4 @@
+import { cn, containsArabic } from "@/lib/utils";
 import { JoinButton } from "./join-button";
 import { PostsWrapper } from "./posts-wrapper";
 import { GroupActions } from "./leave-button";
@@ -78,10 +79,11 @@ export default async function GroupPage({
           )}
           <div className="flex items-start justify-between gap-2">
             <h1
-              className={
-                "min-w-0 text-2xl font-bold tracking-tight" +
-                (currentMember?.role === "admin" ? " italic" : "")
-              }
+              dir="auto"
+              className={cn(
+                "min-w-0 text-2xl font-bold tracking-tight",
+                containsArabic(org.name) && "font-arabic",
+              )}
             >
               {org.name}
               {/* <span className="text-sm font-normal text-muted-foreground bg-amber-500/50   rounded-md px-2 py-1 ml-2">
@@ -95,7 +97,13 @@ export default async function GroupPage({
             )}
           </div>
           {metadata?.description && (
-            <p className="mt-2 text-muted-foreground text-sm md:text-base">
+            <p
+              dir="auto"
+              className={cn(
+                "mt-2 text-muted-foreground text-sm md:text-base",
+                containsArabic(metadata.description) && "font-arabic",
+              )}
+            >
               {metadata.description}
             </p>
           )}

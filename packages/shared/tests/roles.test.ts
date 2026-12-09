@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canChangeRole,
   canKick,
+  canTransferOwnership,
   isAssignableRole,
   isModerator,
   roleRank,
@@ -48,6 +49,20 @@ describe("canChangeRole", () => {
     expect(canChangeRole("subadmin", "member")).toBe(false);
     expect(canChangeRole("subadmin", "subadmin")).toBe(false);
     expect(canChangeRole("member", "member")).toBe(false);
+  });
+});
+
+describe("canTransferOwnership", () => {
+  it("lets the admin hand the group to a subadmin or a member", () => {
+    expect(canTransferOwnership("admin", "subadmin")).toBe(true);
+    expect(canTransferOwnership("admin", "member")).toBe(true);
+  });
+
+  it("never to an admin, and never by anyone else", () => {
+    expect(canTransferOwnership("admin", "admin")).toBe(false);
+    expect(canTransferOwnership("subadmin", "member")).toBe(false);
+    expect(canTransferOwnership("member", "subadmin")).toBe(false);
+    expect(canTransferOwnership(null, "member")).toBe(false);
   });
 });
 
