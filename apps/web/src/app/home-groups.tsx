@@ -88,6 +88,8 @@ function GroupList({
   );
 }
 
+const cardWidth = "w-[80%] max-w-72";
+
 /**
  * The posts the group's admin picked to show off the group, side by side in a
  * row that scrolls sideways. Fetched when the drawer opens on the group;
@@ -115,22 +117,21 @@ function PreviewPostsRow({ group }: { group: HomeGroup }) {
   if (expected === 0 || posts?.length === 0) return null;
 
   return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-sm font-medium text-muted-foreground">
-        From the group
-      </h3>
+    <section className="flex flex-col gap-3">
+      <h3 className="text-sm font-semibold">From the group</h3>
       {/* The negative margins undo the drawer body's padding, so cards
-          scroll out to the screen's edges. */}
+          scroll out to the screen's edges. Each card is narrower than the
+          screen, so the next one peeks in and shows the row scrolls. */}
       <div
         {...swipeGuard}
-        className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none]"
+        className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:none]"
       >
         {posts
           ? posts.map((post) => (
               <PreviewPostCard
                 key={post.id}
                 post={post}
-                className="w-60 shrink-0 snap-start"
+                className={`${cardWidth} shrink-0 snap-start`}
               />
             ))
           : // As many placeholders as the home page said there are (up to
@@ -138,7 +139,7 @@ function PreviewPostsRow({ group }: { group: HomeGroup }) {
             Array.from({ length: Math.min(expected, 2) }, (_, i) => (
               <div
                 key={i}
-                className="h-60 w-60 shrink-0 animate-pulse rounded-xl bg-muted"
+                className={`${cardWidth} h-72 shrink-0 animate-pulse rounded-2xl bg-muted`}
               />
             ))}
       </div>

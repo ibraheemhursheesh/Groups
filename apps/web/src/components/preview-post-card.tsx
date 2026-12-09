@@ -18,72 +18,76 @@ export function PreviewPostCard({
   children?: React.ReactNode;
 }) {
   const hasMedia = post.thumbnail !== null || post.isVideo;
+  const name = post.userName ?? "Someone";
 
   return (
     <article
       className={cn(
-        "relative flex flex-col overflow-hidden rounded-xl border bg-card",
+        "relative flex flex-col gap-3 overflow-hidden rounded-2xl border bg-card p-4 shadow-xs",
         className,
       )}
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-3">
-        {/* Kept clear of whatever sits in the top-right corner. */}
-        <div className={cn("flex items-center gap-2 text-sm", children && "pr-8")}>
-          {post.userImage ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={post.userImage}
-              alt=""
-              className="size-5 shrink-0 rounded-full object-cover"
-            />
-          ) : (
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] text-muted-foreground">
-              {(post.userName ?? "?").charAt(0).toUpperCase()}
-            </span>
-          )}
-          <span className="min-w-0 truncate font-medium">
-            {post.userName ?? "Someone"}
+      {/* Name over time, beside the avatar. Kept clear of whatever sits in
+          the top-right corner. */}
+      <header className={cn("flex items-center gap-2.5", children && "pr-8")}>
+        {post.userImage ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={post.userImage}
+            alt=""
+            className="size-9 shrink-0 rounded-full object-cover"
+          />
+        ) : (
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-muted-foreground">
+            {name.charAt(0).toUpperCase()}
           </span>
-          <span className="shrink-0 text-muted-foreground">
-            · {timeAgo(new Date(post.createdAt))}
+        )}
+        <div className="flex min-w-0 flex-col">
+          <span className="truncate text-sm font-semibold leading-5">
+            {name}
+          </span>
+          <span className="text-xs leading-4 text-muted-foreground">
+            {timeAgo(new Date(post.createdAt))}
           </span>
         </div>
-        {post.content && (
-          <p
-            dir="auto"
-            className={cn(
-              "whitespace-pre-line break-words text-sm",
-              // Text alone gets the room a picture would have taken.
-              hasMedia ? "line-clamp-3" : "line-clamp-[9]",
-              containsArabic(post.content) && "font-arabic",
-            )}
-          >
-            {post.content}
-          </p>
-        )}
-        {/* Below the author and text, as in the feed. */}
-        {hasMedia && (
-          <div className="relative mt-1 aspect-video shrink-0 overflow-hidden rounded-lg bg-muted">
-            {post.thumbnail && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={post.thumbnail}
-                alt=""
-                className="size-full object-cover"
-              />
-            )}
-            {post.isVideo && (
-              <span className="absolute inset-0 flex items-center justify-center">
-                <span className="flex size-9 items-center justify-center rounded-full bg-black/60 text-white">
-                  <Play className="size-4 fill-current" />
-                </span>
-              </span>
-            )}
-          </div>
-        )}
-      </div>
+      </header>
 
-      {children && <div className="absolute right-2 top-2">{children}</div>}
+      {post.content && (
+        <p
+          dir="auto"
+          className={cn(
+            "whitespace-pre-line break-words text-[15px] leading-5",
+            // Text alone gets the room a picture would have taken.
+            hasMedia ? "line-clamp-3" : "line-clamp-[8]",
+            containsArabic(post.content) && "font-arabic",
+          )}
+        >
+          {post.content}
+        </p>
+      )}
+
+      {/* Below the author and text, as in the feed. */}
+      {hasMedia && (
+        <div className="relative aspect-video shrink-0 overflow-hidden rounded-xl bg-muted">
+          {post.thumbnail && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={post.thumbnail}
+              alt=""
+              className="size-full object-cover"
+            />
+          )}
+          {post.isVideo && (
+            <span className="absolute inset-0 flex items-center justify-center">
+              <span className="flex size-10 items-center justify-center rounded-full bg-black/60 text-white">
+                <Play className="size-4 fill-current" />
+              </span>
+            </span>
+          )}
+        </div>
+      )}
+
+      {children && <div className="absolute right-3 top-3">{children}</div>}
     </article>
   );
 }
