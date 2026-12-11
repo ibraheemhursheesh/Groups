@@ -18,6 +18,7 @@ import {
   listPreviewPosts,
   requestToJoin,
   searchGroupMembers,
+  searchGroupPosts,
   setMemberRole,
   setPostInPreview,
   sharePost,
@@ -168,6 +169,19 @@ export const groupRoutes = new Hono<AppEnv>()
     const page = await getApprovedPosts(
       viewerOf(c),
       c.req.param("groupId"),
+      c.req.query("cursor") || undefined,
+      limit ? Number(limit) : undefined,
+    );
+    return c.json(page);
+  })
+
+  // ?q= the words to look for, all of them; cursor and limit as for the feed.
+  .get("/:groupId/posts/search", async (c) => {
+    const limit = c.req.query("limit");
+    const page = await searchGroupPosts(
+      viewerOf(c),
+      c.req.param("groupId"),
+      c.req.query("q") ?? "",
       c.req.query("cursor") || undefined,
       limit ? Number(limit) : undefined,
     );

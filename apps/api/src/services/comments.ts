@@ -76,6 +76,7 @@ export async function getPostPage(
       approvedAt: posts.approvedAt,
       originalPostId: posts.originalPostId,
       previewPickedAt: posts.previewPickedAt,
+      viewCount: posts.viewCount,
     })
     .from(posts)
     .leftJoin(user, eq(posts.userId, user.id))

@@ -42,6 +42,7 @@ function post(overrides: Partial<Post> = {}): Post {
     likeCount: 4,
     hasLiked: false,
     commentCount: 0,
+    viewCount: 0,
     originalPostId: null,
     origContent: null,
     origImages: null,

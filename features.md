@@ -35,3 +35,4 @@ posts in group preview with content different lines of text or images different 
 posts with one but could be different dimensions for each post
 post with multiple images, different dimensions for the same post
 
+we want to build post views feature, so that we can track how many people have viewed a post 

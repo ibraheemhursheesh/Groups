@@ -71,6 +71,11 @@ export type FeedPost = {
   hasLiked: boolean;
   /** Comments on the post itself, not replies to them: the post page's count. */
   commentCount: number;
+  /**
+   * How many times people other than the author have seen the post, each
+   * person counting at most once per VIEW_COOLDOWN_MS (see ./views).
+   */
+  viewCount: number;
   origContent: string | null;
   origImages: string[] | null;
   origVideos: PostVideo[] | null;

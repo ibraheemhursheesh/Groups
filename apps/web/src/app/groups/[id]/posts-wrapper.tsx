@@ -9,7 +9,8 @@ import { PostList } from "./post-list";
 import { PostImages } from "./post-images";
 import { PostVideo } from "./post-video";
 import { PollBlock } from "./poll-block";
-import { useOnQueueDecision } from "./group-feed-bridge";
+import { sendPostEdit } from "./edit-post-dialog";
+import { useOnFeedChange } from "./group-feed-bridge";
 import { useIsMobile } from "@/components/ui/vaul-drawer";
 import {
   Tabs,
@@ -24,7 +25,6 @@ import {
   handlePostApproval,
   deletePost,
   removePreviewPost,
-  editPost,
   getApprovedPosts,
   handleJoinRequest,
   sharePost,
@@ -47,6 +47,7 @@ type Post = {
   likeCount: number;
   hasLiked: boolean;
   commentCount: number;
+  viewCount: number;
   originalPostId: string | null;
   origContent: string | null;
   origImages: string[] | null;
@@ -194,6 +195,7 @@ export function PostsWrapper({
           likeCount: 0,
           hasLiked: false,
           commentCount: 0,
+          viewCount: 0,
           originalPostId: null,
           origContent: null,
           origImages: null,
@@ -239,19 +241,37 @@ export function PostsWrapper({
   // The queues can also be worked from the top of the page (the mobile menu,
   // the desktop settings dialog). What is decided there leaves this feed's
   // queue tabs, and an approved post joins the feed, just as it would had it
-  // been approved from the tabs here.
-  useOnQueueDecision((decision) => {
-    if (decision.kind === "preview-removed") {
-      setPickedForPreview(decision.postId, false);
+  // been approved from the tabs here. Posts found by the search can be
+  // deleted, edited and shared from its results, and the feed follows suit.
+  useOnFeedChange((change) => {
+    if (change.kind === "preview-removed") {
+      setPickedForPreview(change.postId, false);
       return;
     }
-    if (decision.kind === "join-request") {
+    if (change.kind === "join-request") {
       setPendingRequests((prev) =>
-        prev.filter((r) => r.id !== decision.requestId),
+        prev.filter((r) => r.id !== change.requestId),
       );
       return;
     }
-    const { post, action } = decision;
+    if (change.kind === "post-deleted") {
+      setApprovedPosts((prev) => prev.filter((p) => p.id !== change.postId));
+      return;
+    }
+    if (change.kind === "post-edited") {
+      const { postId, content, images, linkPreview } = change;
+      setApprovedPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId ? { ...p, content, images, linkPreview } : p,
+        ),
+      );
+      return;
+    }
+    if (change.kind === "post-shared") {
+      showShare(change.formData);
+      return;
+    }
+    const { post, action } = change;
     setPendingPosts((prev) => prev.filter((p) => p.id !== post.id));
     if (action !== "approve") return;
     setApprovedPosts((prev) =>
@@ -264,6 +284,7 @@ export function PostsWrapper({
               likeCount: 0,
               hasLiked: false,
               commentCount: 0,
+              viewCount: 0,
               originalPostId: null,
               origContent: null,
               origImages: null,
@@ -327,16 +348,14 @@ export function PostsWrapper({
         p.id === postId ? { ...p, content, images: optimisticImages } : p,
       ),
     );
-    const formData = new FormData();
-    formData.set("postId", postId);
-    formData.set("groupId", groupId);
-    formData.set("content", content);
-    formData.set("previewUrl", previewUrl);
-    formData.set("existingUrls", JSON.stringify(existingUrls));
-    for (const file of newFiles) {
-      if (file.size > 0) formData.append("newFiles", file);
-    }
-    const saved = await editPost(formData);
+    const saved = await sendPostEdit(
+      postId,
+      groupId,
+      content,
+      existingUrls,
+      newFiles,
+      previewUrl,
+    );
     setApprovedPosts((prev) =>
       prev.map((p) =>
         p.id === postId
@@ -352,6 +371,12 @@ export function PostsWrapper({
   };
 
   const handleShare = (formData: FormData) => {
+    showShare(formData);
+    sharePost(formData);
+  };
+
+  /** Puts the share in the feed, or in "your pending posts", until it's saved. */
+  const showShare = (formData: FormData) => {
     const originalPostId = formData.get("originalPostId") as string;
     const content = (formData.get("content") as string) || "";
     const origContent = formData.get("origContent") as string;
@@ -390,6 +415,7 @@ export function PostsWrapper({
           likeCount: 0,
           hasLiked: false,
           commentCount: 0,
+          viewCount: 0,
           originalPostId,
           origContent: origContent ?? null,
           origImages: origImages.length > 0 ? origImages : null,
@@ -422,8 +448,6 @@ export function PostsWrapper({
         ...prev,
       ]);
     }
-
-    sharePost(formData);
   };
 
   const handleApproveRequest = async (requestId: string) => {

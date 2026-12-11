@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { ArrowLeft, MessageCircle, Repeat2, Bookmark, Share, MoreHorizontal } from "lucide-react";
-import { timeAgo, containsArabic } from "@/lib/utils";
+import { timeAgo, containsArabic, formatCount } from "@/lib/utils";
+import { usePostPageView } from "@/lib/post-views";
+import { viewsLabel } from "@/components/view-count";
 import { PostImages } from "../../post-images";
 import { PostVideo } from "../../post-video";
 import type { PostVideo as PostVideoData } from "@groupss/shared/media";
@@ -56,6 +58,7 @@ type Post = {
   createdAt: Date;
   likeCount: number;
   hasLiked: boolean;
+  viewCount: number;
   originalPostId: string | null;
   origContent: string | null;
   origImages: string[] | null;
@@ -63,6 +66,16 @@ type Post = {
   origUserName: string | null;
   origUserImage: string | null;
   origCreatedAt: Date | null;
+};
+
+/** What the viewer can change about the post from its page. */
+export type PostPageState = {
+  liked: boolean;
+  likeCount: number;
+  poll: PollResults | null;
+  /** Comments on the post itself, as the feed counts them. */
+  commentCount: number;
+  viewCount: number;
 };
 
 function formatFullDate(date: Date) {
@@ -85,6 +98,8 @@ export function PostPageClient({
   currentUserImage,
   highlightCommentId = null,
   highlightThreadId = null,
+  embedded,
+  onStateChange,
 }: {
   groupId: string;
   post: Post;
@@ -95,6 +110,21 @@ export function PostPageClient({
   currentUserImage: string | null;
   highlightCommentId?: string | null;
   highlightThreadId?: string | null;
+  /**
+   * Shown inside a sheet or dialog (the group's search) instead of as a page:
+   * the arrow calls `onBack` rather than linking to the group, and the post
+   * scrolls within the space it is given rather than the window.
+   */
+  embedded?: {
+    onBack: () => void;
+    /**
+     * "docked" keeps the reply box in view at the bottom (a phone's sheet);
+     * "inline" leaves it under the post, as on a wide screen.
+     */
+    composer: "docked" | "inline";
+  };
+  /** Told the post's state on arrival and whenever the viewer changes it. */
+  onStateChange?: (state: PostPageState) => void;
 }) {
   const [liked, setLiked] = useState(post.hasLiked);
   const [likeCount, setLikeCount] = useState(post.likeCount);
@@ -108,6 +138,7 @@ export function PostPageClient({
   // row would otherwise disappear at once (no likes and no replies left).
   const [likeRollingOut, setLikeRollingOut] = useState(false);
   const [poll, setPoll] = useState(post.poll);
+  const [viewCount, setViewCount] = useState(post.viewCount);
   const [commentsList, setCommentsList] = useState(initialComments);
   const [newRepliesMap, setNewRepliesMap] = useState<Record<string, Comment[]>>({});
   // `id` is the comment being answered (its author gets the notification);
@@ -118,6 +149,15 @@ export function PostPageClient({
     userName: string;
   } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  usePostPageView(post.id);
+
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+  const commentCount = commentsList.length;
+  useEffect(() => {
+    onStateChangeRef.current?.({ liked, likeCount, poll, commentCount, viewCount });
+  }, [liked, likeCount, poll, commentCount, viewCount]);
 
   // Live totals for this one post. What is personal — whether *you* liked it,
   // which choice *you* picked — stays local and is never overwritten here.
@@ -133,6 +173,12 @@ export function PostPageClient({
         }
         if (event.kind === "poll-vote" && event.postId === post.id) {
           setPoll((prev) => (prev ? applyPollCounts(prev, event.counts) : prev));
+          return;
+        }
+        if (event.kind === "post-views") {
+          const count = event.counts[post.id];
+          // Views only rise: a smaller total is an older one arriving late.
+          if (count !== undefined) setViewCount((prev) => Math.max(prev, count));
         }
       },
       [post.id, likeRequests],
@@ -292,17 +338,41 @@ export function PostPageClient({
     inputRef.current?.focus();
   };
 
-  return (
-    <main className="mx-auto max-w-2xl pb-[calc(9rem+env(safe-area-inset-bottom))] md:pb-20">
+  const composer = (
+    <ReplyComposer
+      textareaRef={inputRef}
+      currentUserName={currentUserName}
+      currentUserImage={currentUserImage}
+      replyingTo={replyingTo}
+      onCancelReply={() => setReplyingTo(null)}
+      onSubmit={handleSubmitComment}
+      placement={embedded?.composer ?? "page"}
+    />
+  );
+  const Heading = embedded ? "h2" : "h1";
+
+  const content = (
+    <>
       {/* Header */}
       <div className="sticky top-0 z-10 flex items-center gap-4 border-b bg-background/80 px-4 py-3 backdrop-blur-sm">
-        <Link
-          href={`/groups/${groupId}`}
-          className="rounded-full p-1.5 transition hover:bg-muted"
-        >
-          <ArrowLeft className="size-5" />
-        </Link>
-        <h1 className="text-lg font-bold">Post</h1>
+        {embedded ? (
+          <button
+            type="button"
+            onClick={embedded.onBack}
+            aria-label="Back"
+            className="rounded-full p-1.5 transition hover:bg-muted"
+          >
+            <ArrowLeft className="size-5" />
+          </button>
+        ) : (
+          <Link
+            href={`/groups/${groupId}`}
+            className="rounded-full p-1.5 transition hover:bg-muted"
+          >
+            <ArrowLeft className="size-5" />
+          </Link>
+        )}
+        <Heading className="text-lg font-bold">Post</Heading>
       </div>
 
       {/* Author */}
@@ -420,11 +490,20 @@ export function PostPageClient({
         <LinkPreviewCard preview={post.linkPreview} className="mt-3" />
       )}
 
-      {/* Timestamp */}
+      {/* Timestamp, then views on the same line */}
       <div className="border-b px-4 pb-3 pt-2">
         <span className="text-sm text-muted-foreground">
           {formatFullDate(new Date(post.createdAt))}
         </span>
+        {viewCount > 0 && (
+          <span className="text-sm" title={viewsLabel(viewCount)}>
+            <span className="text-muted-foreground"> · </span>
+            <span className="font-bold tabular-nums">{formatCount(viewCount)}</span>{" "}
+            <span className="text-muted-foreground">
+              {viewCount === 1 ? "view" : "views"}
+            </span>
+          </span>
+        )}
       </div>
 
       {/* Stats row */}
@@ -479,14 +558,7 @@ export function PostPageClient({
         </button>
       </div>
 
-      <ReplyComposer
-        textareaRef={inputRef}
-        currentUserName={currentUserName}
-        currentUserImage={currentUserImage}
-        replyingTo={replyingTo}
-        onCancelReply={() => setReplyingTo(null)}
-        onSubmit={handleSubmitComment}
-      />
+      {embedded?.composer !== "docked" && composer}
 
       {/* Replies */}
       {commentsList.length === 0 ? (
@@ -508,6 +580,25 @@ export function PostPageClient({
           />
         </div>
       )}
-    </main>
+    </>
+  );
+
+  if (!embedded) {
+    return (
+      <main className="mx-auto max-w-2xl pb-[calc(9rem+env(safe-area-inset-bottom))] md:pb-20">
+        {content}
+      </main>
+    );
+  }
+
+  // Fills what it is given: the post scrolls under its pinned header, and a
+  // docked reply box stays below that, in view.
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto max-w-2xl pb-6">{content}</div>
+      </div>
+      {embedded.composer === "docked" && composer}
+    </div>
   );
 }

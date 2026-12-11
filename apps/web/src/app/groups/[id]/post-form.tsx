@@ -555,7 +555,7 @@ export function PostForm({ groupId, isAdmin, onOptimisticSubmit }: PostFormProps
           type="button"
           onClick={handleSubmit}
           disabled={compressing || uploading}
-          className="px-10 py-7.5 text-base"
+          className="py-2 px-5 text-base"
         >
           {(compressing || uploading) && (
             <LoaderCircleIcon className="size-4 animate-spin" />

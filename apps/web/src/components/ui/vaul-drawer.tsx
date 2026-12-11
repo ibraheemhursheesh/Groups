@@ -25,32 +25,68 @@ export function useIsMobile() {
  * is pushed; pressing Back pops it and we fire `onClose` rather than leaving the
  * page. Closing the drawer any other way (tap-outside, swipe, selecting an item)
  * pops that entry back off so history stays balanced.
+ *
+ * Drawers stack: one opened from inside another (a post's menu in the search
+ * sheet) pushes its entry on top, and Back closes only the top one. Each entry
+ * records how many drawers deep it is, so a drawer can tell Back taking its
+ * own entry from Back taking one above it.
+ *
+ * `onBack`, when given, is asked first when Back takes the drawer's entry:
+ * returning true means the drawer stepped back within itself (from a post to
+ * the list it came from) and stays open, so the entry goes back on for the
+ * next Back to take.
  */
-export function useBackButtonClose(open: boolean, onClose: () => void) {
-  // Kept in a ref so the effect depends only on `open`; an inline onClose that
+export function useBackButtonClose(
+  open: boolean,
+  onClose: () => void,
+  onBack?: () => boolean,
+) {
+  // Kept in refs so the effect depends only on `open`; an inline onClose that
   // changes identity every render must not tear the history entry down and
   // rebuild it while the drawer is still open.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
 
   useEffect(() => {
     if (!open) return;
 
-    // Spread the existing state so Next's router internals survive the push.
-    window.history.pushState({ ...window.history.state, __drawerOpen: true }, "");
+    const depth = drawerDepth() + 1;
+    const push = () =>
+      // Spread the existing state so Next's router internals survive the push.
+      window.history.pushState(
+        { ...window.history.state, __drawerDepth: depth },
+        "",
+      );
+    push();
 
-    const onPopState = () => onCloseRef.current();
+    const onPopState = () => {
+      // Back took the entry of a drawer opened from this one, not this one's.
+      if (drawerDepth() >= depth) return;
+      if (onBackRef.current?.()) {
+        push();
+        return;
+      }
+      onCloseRef.current();
+    };
     window.addEventListener("popstate", onPopState);
 
     return () => {
       window.removeEventListener("popstate", onPopState);
-      // Back already popped our entry (state no longer carries the flag), so only
-      // pop it ourselves when the drawer was closed by some other means.
-      if (window.history.state?.__drawerOpen) {
+      // Back already popped our entry, so only pop it ourselves when the
+      // drawer was closed by some other means.
+      if (drawerDepth() >= depth) {
         window.history.back();
       }
     };
   }, [open]);
+}
+
+/** How many drawers' entries the current history entry is stacked on. */
+function drawerDepth(): number {
+  const depth = window.history.state?.__drawerDepth;
+  return typeof depth === "number" ? depth : 0;
 }
 
 // How far a finger travels before its gesture counts as sideways or up-down.
@@ -220,6 +256,18 @@ type VaulDrawerProps = {
    * jump around. Taller content still scrolls.
    */
   fullHeight?: boolean;
+  /**
+   * Added to the sheet's body, under the handle. It pads and scrolls its
+   * content; content that scrolls itself (a list with a pinned header) can
+   * turn both off here.
+   */
+  bodyClassName?: string;
+  /**
+   * Asked first when the device's Back is pressed: return true when that
+   * stepped back within the sheet, which then stays open (see
+   * useBackButtonClose).
+   */
+  onBack?: () => boolean;
 };
 
 export function VaulDrawer({
@@ -228,10 +276,12 @@ export function VaulDrawer({
   trigger,
   children,
   fullHeight = false,
+  bodyClassName,
+  onBack,
 }: VaulDrawerProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  useBackButtonClose(open, () => onOpenChange(false));
+  useBackButtonClose(open, () => onOpenChange(false), onBack);
   useKeepAboveKeyboard(open, sheetRef, scrollRef);
 
   return (
@@ -263,7 +313,10 @@ export function VaulDrawer({
               state, so a sheet closed mid-edit reopens draggable. */}
           <div
             ref={scrollRef}
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
+            className={cn(
+              "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4",
+              bodyClassName,
+            )}
             onFocus={(e) => {
               e.currentTarget.toggleAttribute("data-vaul-no-drag", isTextField(e.target));
             }}

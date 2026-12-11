@@ -25,6 +25,16 @@ export type RealtimeEvent =
       // knows its own answer.
       counts: Record<string, number>;
       actorId: string;
+    }
+  | {
+      kind: "post-views";
+      groupId: string;
+      // New view totals for the group's posts, keyed by post id: only posts
+      // whose count moved, gathered for a moment so a busy group gets one
+      // event rather than one per viewer. Views only ever go up, so a client
+      // keeps the larger of what it has and what arrives, and an event that
+      // turns up late can't wind a count back.
+      counts: Record<string, number>;
     };
 
 export const userTopic = (userId: string) => `user:${userId}`;

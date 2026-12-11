@@ -1,9 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+  type RefObject,
+} from "react";
+import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
 import { MessageCircle, MoreHorizontal } from "lucide-react";
 import { LikeButton } from "@/components/like-button";
+import { ViewCount } from "@/components/view-count";
+import { usePostViewRef } from "@/lib/post-views";
 import { timeAgo, containsArabic } from "@/lib/utils";
 import { PostImages } from "./post-images";
 import { PostVideo } from "./post-video";
@@ -41,6 +51,7 @@ type Post = {
   likeCount: number;
   hasLiked: boolean;
   commentCount: number;
+  viewCount: number;
   originalPostId: string | null;
   origContent: string | null;
   origImages: string[] | null;
@@ -53,7 +64,20 @@ type Post = {
   pickedForPreview?: boolean;
 };
 
+export type PostListHandle = {
+  /**
+   * Brings a post's like and poll up to date with what the viewer did to it
+   * elsewhere (on its page): those live in the list's own state, which takes
+   * precedence over the post as passed in.
+   */
+  syncPost: (
+    postId: string,
+    state: { liked: boolean; likeCount: number; poll: PollResults | null },
+  ) => void;
+};
+
 export function PostList({
+  ref,
   posts,
   currentUserId,
   canModerate,
@@ -66,7 +90,10 @@ export function PostList({
   onLoadMore,
   canVote = true,
   onTogglePreview,
+  scrollContainerRef,
+  onOpenPost,
 }: {
+  ref?: Ref<PostListHandle>;
   posts: Post[];
   currentUserId: string;
   /** Admins and subadmins may delete anyone's post. */
@@ -92,6 +119,13 @@ export function PostList({
    * offered from each post's menu. Rejects with the reason when refused.
    */
   onTogglePreview?: (postId: string, picked: boolean) => Promise<void>;
+  /**
+   * The element the list scrolls in, when that isn't the window (a sheet).
+   * Fixed for the list's lifetime.
+   */
+  scrollContainerRef?: RefObject<HTMLElement | null>;
+  /** Opens a post in place, rather than going to its page. */
+  onOpenPost?: (postId: string) => void;
 }) {
   const router = useRouter();
   const listRef = useRef<HTMLDivElement>(null);
@@ -101,6 +135,8 @@ export function PostList({
   const likeStatesRef = useRef(likeStates);
   likeStatesRef.current = likeStates;
   const likeRequests = useLikeRequests();
+  // Counts each post as seen once it has stayed on screen a moment.
+  const postViewRef = usePostViewRef();
   // Poll tallies live up here rather than inside each row, because the list is
   // virtualized: a row that scrolls out and back would otherwise remount onto
   // the props it started with and lose every vote since.
@@ -111,6 +147,13 @@ export function PostList({
   pollStatesRef.current = pollStates;
   const postsRef = useRef(posts);
   postsRef.current = posts;
+
+  // Live view totals, kept up here for the same reason as poll tallies.
+  const [viewCounts, setViewCounts] = useState<Map<string, number>>(new Map());
+  // Views only rise, so whichever number is larger — the post's own or the
+  // latest event's — is the current one.
+  const viewCountOf = (post: Post) =>
+    Math.max(viewCounts.get(post.id) ?? 0, post.viewCount);
 
   const pollOf = (post: Post) => pollStatesRef.current.get(post.id) ?? post.poll;
 
@@ -152,17 +195,75 @@ export function PostList({
         // The broadcast has no idea who *this* viewer voted for, so their own
         // choice is carried over untouched.
         setPoll(event.postId, applyPollCounts(current, event.counts));
+        return;
       }
-    }, [likeRequests]),
+
+      // The connection carries every group the viewer is in; only this
+      // group's posts can be on screen here.
+      if (event.kind === "post-views" && event.groupId === groupId) {
+        const onScreen = new Set(postsRef.current.map((p) => p.id));
+        setViewCounts((prev) => {
+          let next: Map<string, number> | null = null;
+          for (const [postId, count] of Object.entries(event.counts)) {
+            if (!onScreen.has(postId) || count <= (prev.get(postId) ?? 0)) continue;
+            next ??= new Map(prev);
+            next.set(postId, count);
+          }
+          return next ?? prev;
+        });
+      }
+    }, [likeRequests, groupId]),
   );
 
-  const virtualizer = useWindowVirtualizer({
+  useImperativeHandle(
+    ref,
+    () => ({
+      syncPost: (postId, { liked, likeCount, poll }) => {
+        setLikeStates((prev) =>
+          new Map(prev).set(postId, { liked, count: likeCount }),
+        );
+        if (poll) setPoll(postId, poll);
+      },
+    }),
+    [],
+  );
+
+  // Where the list starts within what scrolls: the page, or the container.
+  const scrollMargin = (() => {
+    const list = listRef.current;
+    if (!list) return 0;
+    const container = scrollContainerRef?.current;
+    if (!container) return list.offsetTop;
+    return (
+      list.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop
+    );
+  })();
+  const virtualizerOptions = {
     count: posts.length,
     estimateSize: () => 300,
     overscan: 3,
-    scrollMargin: listRef.current?.offsetTop ?? 0,
-    getItemKey: (index) => posts[index].id,
+    scrollMargin,
+    getItemKey: (index: number) => posts[index].id,
+  };
+  // Both are set up, so the hooks keep their order; only the one for where
+  // this list scrolls is enabled.
+  const windowVirtualizer = useWindowVirtualizer({
+    ...virtualizerOptions,
+    enabled: !scrollContainerRef,
   });
+  const containerVirtualizer = useVirtualizer({
+    ...virtualizerOptions,
+    enabled: !!scrollContainerRef,
+    getScrollElement: () => scrollContainerRef?.current ?? null,
+  });
+  const virtualizer = scrollContainerRef ? containerVirtualizer : windowVirtualizer;
+
+  const openPost = (postId: string) => {
+    if (onOpenPost) onOpenPost(postId);
+    else router.push(`/groups/${groupId}/post/${postId}`);
+  };
 
   const virtualItems = virtualizer.getVirtualItems();
   const lastVirtualItemIndex = virtualItems[virtualItems.length - 1]?.index;
@@ -277,6 +378,8 @@ export function PostList({
                     card, the avatar in its own column, and everything else
                     (header, text, media, actions) in the column beside it. */}
                 <div
+                  ref={postViewRef}
+                  data-post-id={post.id}
                   className="flex cursor-pointer gap-2.5 border-t pt-2.5 pb-2"
                   onClick={(e) => {
                       const target = e.target as HTMLElement;
@@ -287,7 +390,7 @@ export function PostList({
                       // dismissing a post's action/share drawer never navigates.
                       if (!e.currentTarget.contains(target)) return;
                       if (target.closest("button, a")) return;
-                      router.push(`/groups/${groupId}/post/${post.id}`);
+                      openPost(post.id);
                     }}
                   >
                   {post.userHandle ? (
@@ -403,18 +506,18 @@ export function PostList({
                       <LinkPreviewCard preview={post.linkPreview} className="mt-2.5" />
                     )}
 
-                    {/* Comment, share and like each take an equal slot on the
-                        left; the menu sits alone on the right. The -ml lines
-                        the first icon up with the text above, past the
+                    {/* Comment, share, like and views each take an equal slot
+                        on the left; the menu sits alone on the right. The -ml
+                        lines the first icon up with the text above, past the
                         button's padding. */}
                     <div className="-ml-1.5 mt-0.5 flex items-center justify-between gap-3 pt-0.5 text-muted-foreground">
                       <div className="flex flex-1 items-center">
                         <div className="flex-1">
                           <button
                             type="button"
-                            onClick={() => router.push(`/groups/${groupId}/post/${post.id}`)}
+                            onClick={() => openPost(post.id)}
                             aria-label={`Comments (${post.commentCount})`}
-                            className="flex items-center gap-1 rounded-full p-[5px] text-[13px] leading-[17px]"
+                            className="flex items-center gap-1 rounded-full p-[5px] text-[13px] leading-[17px] transition-colors hover:bg-[#eee]"
                           >
                             <MessageCircle className="size-[18px]" />
                             {post.commentCount > 0 && (
@@ -448,7 +551,14 @@ export function PostList({
                             count={likeStates.get(post.id)?.count ?? post.likeCount}
                             onToggle={() => handleLike(post)}
                             iconClassName="size-[18px]"
-                            className="rounded-full p-[5px] text-[13px] leading-[17px]"
+                            className="rounded-full p-[5px] text-[13px] leading-[17px] transition-colors hover:bg-[#eee]"
+                          />
+                        </div>
+                        <div className="flex-1">
+                          <ViewCount
+                            count={viewCountOf(post)}
+                            iconClassName="size-[18px]"
+                            className="p-[5px] text-[13px] leading-[17px]"
                           />
                         </div>
                       </div>
@@ -469,7 +579,7 @@ export function PostList({
                         onEdit={() => setEditingPost(post)}
                         onDelete={() => onDelete(post.id)}
                         trigger={
-                          <button type="button" aria-label="More options" className="rounded-full p-[5px]">
+                          <button type="button" aria-label="More options" className="rounded-full p-[5px] transition-colors hover:bg-[#eee]">
                             <MoreHorizontal className="size-[18px]" />
                           </button>
                         }

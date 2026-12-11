@@ -20,9 +20,19 @@ export type Transport = (path: string, init: RequestInit) => Promise<Response>;
 
 type Query = Record<string, string | number | null | undefined>;
 
+export type SendOptions = {
+  /** Let the request finish after the page is gone (closed tab, reload). */
+  keepalive?: boolean;
+};
+
 export type Requester = {
   get<T>(path: string, query?: Query): Promise<T>;
-  send<T>(method: string, path: string, body?: FormData | object): Promise<T>;
+  send<T>(
+    method: string,
+    path: string,
+    body?: FormData | object,
+    options?: SendOptions,
+  ): Promise<T>;
 };
 
 function withQuery(path: string, query?: Query): string {
@@ -66,8 +76,14 @@ export function createRequester(transport: Transport): Requester {
       return parse<T>(await transport(withQuery(path, query), { method: "GET" }));
     },
 
-    async send<T>(method: string, path: string, body?: FormData | object) {
+    async send<T>(
+      method: string,
+      path: string,
+      body?: FormData | object,
+      options?: SendOptions,
+    ) {
       const init: RequestInit = { method };
+      if (options?.keepalive) init.keepalive = true;
       if (body instanceof FormData) {
         // The browser sets the multipart boundary itself.
         init.body = body;

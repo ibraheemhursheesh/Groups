@@ -1,11 +1,27 @@
 import { Hono } from "hono";
 import { createComment, getPostPage } from "../services/comments";
 import { toggleLikePost, votePoll } from "../services/groups";
-import { readJson, requireString, requireUser, viewerOf, type AppEnv } from "../http";
+import { MAX_VIEWS_PER_REQUEST, recordPostViews } from "../services/post-views";
+import { fail, readJson, requireString, requireUser, viewerOf, type AppEnv } from "../http";
 import { uploadLimit } from "./upload-limit";
 
 export const postRoutes = new Hono<AppEnv>()
   .use(requireUser)
+
+  // The posts the browser has had on screen since it last reported, as
+  // { postIds: string[] }. Batched because a feed scroll sees many at once.
+  .post("/views", async (c) => {
+    const { postIds } = await readJson(c);
+    if (
+      !Array.isArray(postIds) ||
+      postIds.length > MAX_VIEWS_PER_REQUEST ||
+      !postIds.every((id) => typeof id === "string")
+    ) {
+      fail(400, `postIds must be at most ${MAX_VIEWS_PER_REQUEST} post ids`);
+    }
+    await recordPostViews(viewerOf(c), postIds);
+    return c.body(null, 204);
+  })
 
   .get("/:postId", async (c) => {
     const page = await getPostPage(viewerOf(c), c.req.param("postId"));

@@ -6,6 +6,7 @@ import { MembersList } from "./members-list";
 import { GroupSettingsDialog } from "./group-settings-dialog";
 import { GroupMenu } from "./group-menu";
 import { GroupFeedBridge } from "./group-feed-bridge";
+import { GroupSearch } from "./group-search";
 import { serverApi } from "@/lib/api/server";
 import { isModerator } from "@groupss/shared/roles";
 import { requireConfirmedHandle } from "@/app/lib/require-handle";
@@ -90,11 +91,22 @@ export default async function GroupPage({
                 {currentMember?.role === "admin" ? " admin" : ""}
               </span> */}
             </h1>
-            {/* Mobile only: settings, moderation queues and leaving, gathered
-                into one menu. Desktop keeps them where they are on the page. */}
-            {currentMember && (
-              <GroupMenu role={currentMember.role} settings={settings} />
-            )}
+            <div className="flex shrink-0 items-center">
+              {/* For whoever can read the feed it searches. */}
+              {(currentMember || isPublic) && (
+                <GroupSearch
+                  groupId={id}
+                  currentUserId={currentMember?.userId ?? ""}
+                  canModerate={canModerate}
+                  viewOnly={!currentMember}
+                />
+              )}
+              {/* Mobile only: settings, moderation queues and leaving, gathered
+                  into one menu. Desktop keeps them where they are on the page. */}
+              {currentMember && (
+                <GroupMenu role={currentMember.role} settings={settings} />
+              )}
+            </div>
           </div>
           {metadata?.description && (
             <p

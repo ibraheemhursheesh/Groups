@@ -15,6 +15,14 @@ import { containsArabic } from "@/lib/utils";
 // The same settings the post composer uses.
 const COMPRESSION_OPTIONS = { maxSizeMB: 0.3, useWebWorker: true };
 
+const placementClass = {
+  // Pinned above the bottom nav on mobile (whose bar is 3rem tall plus the
+  // safe area), back in flow under the post from md up.
+  page: "fixed inset-x-0 bottom-[calc(3rem+env(safe-area-inset-bottom))] z-40 border-t md:static md:z-auto md:border-t-0 md:border-b",
+  inline: "border-b",
+  docked: "border-t",
+};
+
 type Attachment = {
   key: number;
   /** Object URL of the picked file, for the thumbnail. */
@@ -42,6 +50,7 @@ export function ReplyComposer({
   replyingTo,
   onCancelReply,
   onSubmit,
+  placement = "page",
 }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   currentUserName: string | null;
@@ -49,6 +58,12 @@ export function ReplyComposer({
   replyingTo: { id: string; userName: string } | null;
   onCancelReply: () => void;
   onSubmit: (text: string, images: File[]) => Promise<void>;
+  /**
+   * "page": pinned above the bottom nav on mobile, under the post from md up.
+   * "inline": under the post at every size. "docked": the last thing in its
+   * container, which keeps it in view (the bottom of a sheet).
+   */
+  placement?: "page" | "inline" | "docked";
 }) {
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -151,9 +166,7 @@ export function ReplyComposer({
   };
 
   return (
-    // Pinned above the bottom nav on mobile (whose bar is 3rem tall plus the
-    // safe area), back in flow under the post from md up.
-    <div className="fixed inset-x-0 bottom-[calc(3rem+env(safe-area-inset-bottom))] z-40 flex items-start gap-3 border-t bg-background px-4 py-3 md:static md:z-auto md:border-t-0 md:border-b">
+    <div className={`flex items-start gap-3 bg-background px-4 py-3 ${placementClass[placement]}`}>
       {/* 5px down centers the 32px avatar on the box's first 42px line. */}
       {currentUserImage ? (
         <img

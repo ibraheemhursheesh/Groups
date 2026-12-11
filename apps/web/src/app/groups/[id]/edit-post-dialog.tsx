@@ -18,7 +18,32 @@ import {
   LinkPreviewSkeleton,
 } from "@/components/link-preview-card";
 import { useLinkPreview } from "@/components/use-link-preview";
+import { editPost } from "@/lib/api/browser";
 import type { LinkPreview } from "@groupss/shared/links";
+
+/**
+ * Saves what the dialog hands its `onSave`: the post's new text, the images
+ * it keeps, the ones added, and the link to preview.
+ */
+export function sendPostEdit(
+  postId: string,
+  groupId: string,
+  content: string,
+  existingUrls: string[],
+  newFiles: File[],
+  previewUrl: string,
+) {
+  const formData = new FormData();
+  formData.set("postId", postId);
+  formData.set("groupId", groupId);
+  formData.set("content", content);
+  formData.set("previewUrl", previewUrl);
+  formData.set("existingUrls", JSON.stringify(existingUrls));
+  for (const file of newFiles) {
+    if (file.size > 0) formData.append("newFiles", file);
+  }
+  return editPost(formData);
+}
 
 const COMPRESSION_OPTIONS = {
   maxSizeMB: 0.3,

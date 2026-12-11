@@ -4,11 +4,13 @@ import {
   count,
   desc,
   eq,
+  ilike,
   inArray,
   isNotNull,
   isNull,
   like,
   lt,
+  type SQL,
 } from "drizzle-orm";
 import {
   comments,
@@ -49,6 +51,12 @@ import {
   unvotedPollResults,
 } from "@groupss/shared/poll";
 import { groupTopic } from "@groupss/shared/realtime";
+import {
+  containsPattern,
+  MAX_SEARCH_QUERY_LENGTH,
+  SEARCH_PAGE_SIZE,
+  searchTerms,
+} from "@groupss/shared/search";
 import {
   canChangeRole,
   canKick,
@@ -308,9 +316,73 @@ export async function getApprovedPosts(
   cursor?: string,
   limit = 10,
 ): Promise<FeedPage> {
+  return loadFeedPage(
+    viewer,
+    [eq(posts.groupId, groupId), eq(posts.status, "approved")],
+    cursor,
+    limit,
+  );
+}
+
+/**
+ * The group's approved posts whose text contains every word of `query`,
+ * ignoring case, newest first and paged like the feed. A share matches on
+ * what the sharer wrote, not on the post it quotes, so a match isn't listed
+ * again for every share of it.
+ *
+ * Open to whoever may read the feed: members, and anyone for a public group.
+ */
+export async function searchGroupPosts(
+  viewer: Viewer,
+  groupId: string,
+  query: string,
+  cursor?: string,
+  limit = SEARCH_PAGE_SIZE,
+): Promise<FeedPage> {
+  if (query.length > MAX_SEARCH_QUERY_LENGTH) {
+    fail(400, `Search is limited to ${MAX_SEARCH_QUERY_LENGTH} characters`);
+  }
+  const terms = searchTerms(query);
+  if (terms.length === 0) fail(400, "Nothing to search for");
+
+  const [org] = await db
+    .select({ metadata: organization.metadata })
+    .from(organization)
+    .where(eq(organization.id, groupId));
+  if (!org) fail(404, "Group not found");
+  if (
+    parseMetadata(org.metadata)?.isPrivate &&
+    (await roleIn(groupId, viewer.id)) === null
+  ) {
+    fail(403, "Not a member of this group");
+  }
+
+  return loadFeedPage(
+    viewer,
+    [
+      eq(posts.groupId, groupId),
+      eq(posts.status, "approved"),
+      ...terms.map((term) => ilike(posts.content, containsPattern(term))),
+    ],
+    cursor,
+    limit,
+  );
+}
+
+/**
+ * One page of approved posts matching `filters`, newest approval first, with
+ * everything the feed draws for each: likes, comments, poll, the post a share
+ * quotes. `cursor` is the previous page's `nextCursor`.
+ */
+async function loadFeedPage(
+  viewer: Viewer,
+  filters: SQL[],
+  cursor: string | undefined,
+  limit: number,
+): Promise<FeedPage> {
   const pageSize = Math.min(Math.max(1, Math.floor(limit) || 10), MAX_FEED_PAGE);
 
-  const conditions = [eq(posts.groupId, groupId), eq(posts.status, "approved")];
+  const conditions = [...filters];
   if (cursor) {
     const cursorDate = new Date(cursor);
     if (Number.isNaN(cursorDate.getTime())) fail(400, "Invalid cursor");
@@ -333,6 +405,7 @@ export async function getApprovedPosts(
       approvedAt: posts.approvedAt,
       originalPostId: posts.originalPostId,
       previewPickedAt: posts.previewPickedAt,
+      viewCount: posts.viewCount,
     })
     .from(posts)
     .where(and(...conditions))

@@ -16,6 +16,16 @@ export function containsArabic(text: string): boolean {
   return ARABIC_REGEX.test(text);
 }
 
+const compactNumber = new Intl.NumberFormat("en", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+/** A count the way social feeds show them: 999, 1.2K, 23K, 4.5M. */
+export function formatCount(count: number): string {
+  return compactNumber.format(count);
+}
+
 export function timeAgo(date: Date): string {
   const seconds = Math.floor((Date.now() - date.getTime()) / 1000)
   if (seconds < 60) return "just now"

@@ -37,6 +37,12 @@ export const posts = pgTable(
       precision: 6,
       withTimezone: true,
     }),
+    // How many times people other than the author have seen the post, each
+    // person counting at most once per cooldown (see `postViews`): a running
+    // total, unlike likes and votes, because views outnumber them by far and
+    // every feed page reads them. Only `recordPostViews` moves it, in the same
+    // statement that writes the `postViews` rows, so the two can't disagree.
+    viewCount: t.integer("view_count").notNull().default(0),
   },
   // Few posts are ever picked, so the index holds only those: it serves both
   // a group's preview and the per-group counts on the home page.
@@ -68,6 +74,36 @@ export const likes = pgTable(
   // concurrent requests can no longer both insert and inflate the count.
   (table) => [
     t.uniqueIndex("likes_post_id_user_id_unique").on(table.postId, table.userId),
+  ],
+);
+
+// Who has seen which post, and when their view last counted toward
+// `posts.viewCount`: seeing it again counts only once VIEW_COOLDOWN_MS (in
+// @groupss/shared/views) has passed since then. The pair is the primary key
+// rather than a separate id: this is the busiest table there is, so it carries
+// one index, not two.
+export const postViews = pgTable(
+  "post_views",
+  {
+    postId: t
+      .text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    userId: t
+      .text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    // When their latest counted view was; sightings within the cooldown
+    // leave it alone.
+    viewedAt: t
+      .timestamp("viewed_at", { precision: 6, withTimezone: true })
+      .notNull(),
+  },
+  (table) => [
+    t.primaryKey({
+      name: "post_views_pkey",
+      columns: [table.postId, table.userId],
+    }),
   ],
 );
 

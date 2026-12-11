@@ -35,7 +35,7 @@ function GroupThumbnail({
     <img
       src={group.logo}
       alt=""
-      className={`aspect-video rounded-lg border object-cover ${className}`}
+      className={`aspect-video border object-cover rounded-lg ${className} `}
     />
   ) : (
     <div
@@ -188,31 +188,35 @@ function GroupPreviewDrawer({
       {/* Kept after closing, so the sheet doesn't empty as it slides away. */}
       {group && (
         <div className="flex flex-col gap-4">
-          <GroupThumbnail group={group} className="w-full" />
-          <div className="flex flex-col gap-1.5">
-            <Drawer.Title
-              dir="auto"
-              className={cn(
-                "text-lg font-semibold",
-                containsArabic(group.name) && "font-arabic",
-              )}
-            >
-              {group.name}
-            </Drawer.Title>
-            <Drawer.Description
-              dir="auto"
-              className={cn(
-                group.description
-                  ? "whitespace-pre-line text-sm text-muted-foreground"
-                  : "text-sm italic text-muted-foreground",
-                group.description &&
-                  containsArabic(group.description) &&
-                  "font-arabic",
-              )}
-            >
-              {group.description || "No description yet."}
-            </Drawer.Description>
+          <div className="relative rounded-lg overflow-hidden">
+            <div className="absolute inset-0 bg-linear-to-b from-transparent via-transparent to-gray-600 flex flex-col justify-end p-4">
+              <Drawer.Title
+                dir="auto"
+                className={cn(
+                  "text-xl font-semibold text-white",
+                  containsArabic(group.name) && "font-arabic",
+                )}
+              >
+                {group.name}
+              </Drawer.Title>
+            </div>
+
+            <GroupThumbnail group={group} className="w-full" />
+            <div className="flex flex-col gap-1.5"></div>
           </div>
+          <Drawer.Description
+            dir="auto"
+            className={cn(
+              group.description
+                ? "whitespace-pre-line text-sm text-muted-foreground"
+                : "text-sm italic text-muted-foreground",
+              group.description &&
+                containsArabic(group.description) &&
+                "font-arabic",
+            )}
+          >
+            {group.description || "No description yet."}
+          </Drawer.Description>
           {/* Keyed, so opening another group starts its own fetch. */}
           <PreviewPostsRow key={group.id} group={group} />
 

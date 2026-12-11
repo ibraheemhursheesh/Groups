@@ -28,7 +28,8 @@ import type {
 } from "@groupss/shared/api-types";
 import type { LinkPreview } from "@groupss/shared/links";
 import type { AssignableRole } from "@groupss/shared/roles";
-import { orNull, type Requester } from "./http";
+import { SEARCH_PAGE_SIZE } from "@groupss/shared/search";
+import { orNull, type Requester, type SendOptions } from "./http";
 
 const seg = encodeURIComponent;
 
@@ -136,6 +137,18 @@ export function createEndpoints(api: Requester) {
     getApprovedPosts: (groupId: string, cursor?: string | null, limit = 10) =>
       api.get<FeedPage>(`/api/groups/${seg(groupId)}/posts`, { cursor, limit }),
 
+    searchGroupPosts: (
+      groupId: string,
+      query: string,
+      cursor?: string | null,
+      limit = SEARCH_PAGE_SIZE,
+    ) =>
+      api.get<FeedPage>(`/api/groups/${seg(groupId)}/posts/search`, {
+        q: query,
+        cursor,
+        limit,
+      }),
+
     getPendingPosts: (groupId: string) =>
       api.get<PendingPost[]>(`/api/groups/${seg(groupId)}/pending-posts`),
 
@@ -191,6 +204,9 @@ export function createEndpoints(api: Requester) {
 
     toggleLikePost: (postId: string) =>
       api.send<LikeResult>("POST", `/api/posts/${seg(postId)}/like`),
+
+    recordPostViews: (postIds: string[], options?: SendOptions) =>
+      api.send<void>("POST", "/api/posts/views", { postIds }, options),
 
     votePoll: (postId: string, optionId: string) =>
       api.send<PollVoteResult>("POST", `/api/posts/${seg(postId)}/poll-vote`, {
